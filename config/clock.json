@@ -1,0 +1,19 @@
+{
+  "timezone": "Europe/Warsaw",
+  "mpd_host": "127.0.0.1",
+  "mpd_port": 6600,
+  "state_dir": "/var/lib/kadius",
+  "spotify_events": "/run/raspotify/kadius-events.json",
+  "spotify_client_id": "",
+  "spotify_device_name": "KADIUS Music Clock",
+  "spotify_device_id": "",
+  "weather": {"latitude": 50.8661, "longitude": 20.6286, "city": "Kielce", "interval": 900},
+  "night": {"start": "22:00", "end": "07:00", "wake_seconds": 30},
+  "backlight": {"path": "", "day_percent": 85, "night_percent": 8},
+  "stations": [
+    {"name": "Groove Salad", "url": "https://ice5.somafm.com/groovesalad-128-mp3", "cover": ""},
+    {"name": "Drone Zone", "url": "https://ice5.somafm.com/dronezone-128-mp3", "cover": ""},
+    {"name": "Secret Agent", "url": "https://ice5.somafm.com/secretagent-128-mp3", "cover": ""},
+    {"name": "DEF CON", "url": "https://ice5.somafm.com/defcon-128-mp3", "cover": ""}
+  ]
+}

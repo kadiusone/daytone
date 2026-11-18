@@ -1,0 +1,45 @@
+[Unit]
+Description=KADIUS Music Clock touchscreen
+After=systemd-user-sessions.service sound.target mpd.service
+Wants=mpd.service network-online.target
+After=network-online.target
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=120
+StartLimitBurst=8
+
+[Service]
+Type=simple
+User=kadius
+Group=kadius
+SupplementaryGroups=audio video render input tty
+WorkingDirectory=/opt/kadius
+Environment=PYTHONPATH=/opt/kadius
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=SDL_KMSDRM_REQUIRE_DRM_MASTER=1
+Environment=PYGAME_HIDE_SUPPORT_PROMPT=1
+EnvironmentFile=-/etc/kadius/display.env
+ExecStart=/usr/bin/python3 -m kadius_clock.app
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=8
+KillMode=control-group
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StateDirectory=kadius
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+MemoryHigh=180M
+MemoryMax=256M
+TasksMax=32
+# The two exact sudo systemctl operations need setuid; NoNewPrivileges is intentionally unset.
+
+[Install]
+WantedBy=multi-user.target
