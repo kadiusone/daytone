@@ -1,6 +1,8 @@
 # KADIUS Music Clock
 
-Dotykowy zegar muzyczny dla **Raspberry Pi 3B+ / 1 GB RAM / 800×480 / jack 3,5 mm / Spotify Premium**. Python + Pygame, Raspberry Pi OS Lite, MPD i Raspotify. Bez Chromium, X11, pulpitu ani serwera WWW. Interfejs w języku polskim.
+Dotykowy zegar muzyczny dla **Raspberry Pi 3B+ / 1 GB RAM / 800×480 / jack 3,5 mm / Spotify Premium**. Python + Pygame, Raspberry Pi OS Lite, MPD oraz Spotify Soloist (zalecany) lub Raspotify (backend pierwotny). Bez Chromium, X11, pulpitu ani serwera WWW. Interfejs w języku polskim.
+
+**Na docelowym Pi potwierdzono obraz, dotyk, radio i Spotify przez Soloist, razem z okładką i sterowaniem.** Raspotify blokował znany `audio key error 0 1`; użytkownik zatwierdził migrację do oficjalnego Soloist. Oba backendy są w kodzie. Stan odbioru i ograniczenia: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ![Podgląd interfejsu](docs/preview.png)
 
@@ -10,11 +12,14 @@ Dotykowy zegar muzyczny dla **Raspberry Pi 3B+ / 1 GB RAM / 800×480 / jack 3,5 
 - Pogoda Kielce: temperatura, odczuwalna, wiatr, opis WMO; Open-Meteo co 15 minut, ostatnie poprawne dane na dysku, oznaczenie nieaktualności po 30 minutach. Brak klucza API.
 - Radio MPD: lista stacji z paginacją, poprzednia/następna, start/stop, głośność, metadane ICY przekazane przez MPD, opcjonalny obraz stacji z konfiguracji. Radio na żywo zatrzymuje i ponownie otwiera strumień zamiast pozorować pauzę z buforem.
 - Spotify Connect przez Raspotify: wybór muzyki i pełne sterowanie w telefonie. Lokalne zdarzenia librespot dostarczają tytuł, artystę i okładkę, jeżeli dana wersja je emituje. Nie wymagają aplikacji deweloperskiej.
+- Oficjalny Soloist: lokalne sterowanie dotykowe, metadane i okładki przez własne API na loopback. Wymaga klucza Soloist i sparowania przez telefon; nie wymaga OAuth Web API.
 - Opcjonalny OAuth PKCE / Spotify Web API: pauza, wznowienie, następny, poprzedni, głośność i odczyt metadanych z ekranu. Bez `client_secret`. Polecenia zawsze wskazują urządzenie KADIUS, nigdy przypadkowy aktywny telefon.
 - Tryb nocny 22:00–07:00: czarne tło i przygaszony zegar, dotyk budzi na 30 sekund bez uruchamiania przycisku pod palcem. Przycisk przełącza auto → noc włączona → wyłączona → auto. Opcjonalne fizyczne przyciemnianie podświetlenia.
 - Autostart systemd, restart po awarii, oddzielne wątki I/O, ograniczone kolejki i rozmiary pobieranych obrazów.
 
 ## Ważne granice Spotify
+
+Opis ograniczeń Raspotify poniżej dotyczy backendu pierwotnego. Dla Soloist obowiązuje sekcja migracji i lokalnego sterowania; przyciski nie wymagają tam OAuth Web API.
 
 **Premium nie gwarantuje działania nieoficjalnego klienta.** Raspotify opiera się na librespot. Aktualny upstream opisuje problemy „Audio Key Error” po zmianach Spotify. Projekt nie obchodzi tych zabezpieczeń i nie daje gwarancji zgodności kolejnej wersji serwisu. Najpierw sprawdź sam Raspotify na swoim koncie. [Raspotify: wymagania i bieżące problemy](https://github.com/dtcooper/raspotify#regarding-audio-key-error-and-similar-messages).
 
@@ -35,9 +40,11 @@ Instalator jest przeznaczony dla **dedykowanego Pi 3B+ z Raspberry Pi OS Lite Tr
 ```bash
 cd kadius-music-clock
 bash scripts/install.sh --dry-run
-sudo bash scripts/install.sh
+sudo bash scripts/install.sh --soloist
 sudo reboot
 ```
+
+Następnie zapisz klucz Soloist według sekcji poniżej. Bez `--soloist` instalowana jest pierwotna wersja Raspotify. Ponowna instalacja wykrywa istniejący wybór Soloist i zachowuje go.
 
 Instalator pobiera oficjalny `.deb` Raspotify przez HTTPS, sprawdza nazwę pakietu i architekturę, instaluje zależności przez APT, kopiuje program do `/opt/kadius`, tworzy konfigurację i włącza usługi. Nie uruchamia pobranego `curl | sh`. Aby użyć wcześniej zweryfikowanej konkretnej wersji, przekaż `--raspotify-deb /pełna/ścieżka/raspotify.deb`. Wariant lokalnego `.deb` ułatwia powtarzalne wdrożenia; automatycznie pobierana wersja `latest` może się zmienić.
 
@@ -45,39 +52,64 @@ Skrypt przejmuje konfigurację MPD i Raspotify oraz konsolę tty1, wyłącza get
 
 ## Ekran i dotyk
 
-Pygame używa SDL2 **KMSDRM bezpośrednio na tty1**. Usługa pracuje jako `kadius` z grupami `video`, `render`, `input`, `tty`, `audio`. Nie uruchamiaj jednocześnie pulpitu/compositora, który zajmuje DRM master. Nie ustawiaj starego `SDL_FBDEV` ani `fbcon` dla SDL2. Program rysuje na płótnie 800×480; jeśli monitor ma inny tryb, skaluje wynik i współrzędne dotyku.
+Domyślny profil Pi używa **Pygame do rysowania w pamięci, `/dev/fb0` do wyświetlania i evdev do dotyku**. Sterownik jądra pozostaje `vc4-kms-v3d`; SDL działa w trybie `dummy`, bez EGL. To rozwiązuje potwierdzony na Pi 3B+ przypadek, w którym SDL KMSDRM tworzyło poprawny obraz w pamięci, ale panel pozostawał czarny. Usługa pracuje jako `kadius` z grupami `video`, `render`, `input`, `tty`, `audio`. Nie uruchamiaj jednocześnie pulpitu/compositora przejmującego wyjście obrazu. Program rysuje na płótnie 800×480; wynik jest konwertowany na faktyczny format RGB16/24/32 oraz stride framebuffera. Dla panelu użytkownika potwierdzono RGB565, 800×480, stride 1600.
+
+`deploy/display.env` instalowane jest do `/etc/kadius/display.env` (istniejący plik jest zachowywany):
+
+```ini
+KADIUS_DISPLAY=framebuffer
+KADIUS_FB_DEVICE=/dev/fb0
+KADIUS_TOUCH_DEVICE=/dev/input/event0
+```
+
+Ścieżkę dotyku sprawdź w `/proc/bus/input/devices`: na przetestowanym panelu to `10-0038 generic ft5x06 (79)` z handlerem `event0`. Jeśli kolejność urządzeń się zmieni, popraw ścieżkę lub użyj trwałego symlinku udev. Obsługiwany jest pierwszy kontakt; współrzędne są skalowane według zakresów ABS, a ruch i kolejne palce nie generują dodatkowych kliknięć. Tryb framebuffer nie korzysta z konfiguracji dotyku X11/libinput. Obrót wymaga zgodnego mapowania osi w sterowniku — domyślna konfiguracja jest pozioma, bez obrotu.
+
+Opcjonalny backend SDL KMSDRM pozostaje dostępny przez `KADIUS_DISPLAY=sdl`. Bezpośrednia obsługa framebuffera w aplikacji nie używa starego sterownika SDL `fbcon` ani `SDL_FBDEV`.
 
 Model ekranu nie został wskazany. Oficjalny stary panel DSI 7″ zwykle zgłasza 800×480 automatycznie; ekran HDMI/USB lub SPI może potrzebować konfiguracji producenta. Dla HDMI, jeśli EDID nie daje odpowiedniego trybu, sprawdź nazwę złącza w `/sys/class/drm/` i dodaj odpowiedni parametr KMS do **jedynej linii** `/boot/firmware/cmdline.txt`, np. `video=HDMI-A-1:800x480M@60D`. To przykład zależny od panelu, nie uniwersalna konfiguracja. Obrót obrazu wymaga również dopasowania transformacji dotyku w sterowniku/libinput; SDL musi widzieć zmapowane współrzędne. [Dokumentacja Raspberry Pi](https://www.raspberrypi.com/documentation/computers/configuration.html).
 
-Jeżeli SDL zgłasza brak sterownika `kmsdrm`, sprawdź kompilację SDL2/Pygame w swojej dystrybucji. Diagnostyka i próba ręczna, po zatrzymaniu usługi, na fizycznej aktywnej tty1:
+Jeżeli opcjonalny backend SDL zgłasza brak sterownika `kmsdrm`, sprawdź kompilację SDL2/Pygame w swojej dystrybucji. Próba ręczna tego backendu, po zatrzymaniu usługi, na fizycznej aktywnej tty1:
 
 ```bash
 sudo systemctl stop kadius-clock
 sudo chvt 1
 sudo -u kadius env PYTHONPATH=/opt/kadius SDL_VIDEODRIVER=kmsdrm \
-  /usr/bin/python3 -m kadius_clock.app --config /etc/kadius/clock.json
+  /usr/bin/python3 -m kadius_clock.app --display sdl --config /etc/kadius/clock.json
 ```
 
 Nie uruchamiaj tego testu z sesji, która nie ma dostępu do aktywnej konsoli. Logi: `journalctl -b -u kadius-clock`. Opcjonalne zmienne SDL zapisuj w `/etc/kadius/display.env` (`NAZWA=wartość`, składnia systemd EnvironmentFile).
 
-Dotyk SDL jest obsługiwany przez `FINGERDOWN`; emulowane zdarzenia myszy są odfiltrowane, więc pojedynczy dotyk nie wykonuje polecenia dwa razy. Obsługiwane są też mysz i Escape w trybie deweloperskim.
+Jeśli starsza wersja instalatora zakończyła się sukcesem, ale aplikacja zgłasza `pygame.error: EGL not initialized`, uzupełnij biblioteki grafiki. SDL KMSDRM wymaga EGL/GLES i sterownika Mesa także przy rysowaniu interfejsu 2D. Instalator wymienia je teraz jawnie, ponieważ używa `--no-install-recommends`:
+
+```bash
+sudo systemctl stop kadius-clock
+sudo apt-get install -y --no-install-recommends libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
+sudo systemctl reset-failed kadius-clock
+sudo systemctl start kadius-clock
+```
+
+Jeżeli błąd pozostaje, sprawdź logi usługi, urządzenia `/dev/dri/`, konfigurację KMS i dostęp do GPU — sam komunikat EGL nie dowodzi braku pakietów. [Pakiet Mesa EGL](https://packages.debian.org/trixie/libegl-mesa0).
+
+W backendzie SDL dotyk obsługuje `FINGERDOWN`; emulowane zdarzenia myszy są odfiltrowane. W trybie deweloperskim SDL obsługiwane są też mysz i Escape. Backend framebuffer odczytuje dotyk bezpośrednio z evdev; obsługa klawiatury/myszy SDL wymaga backendu SDL.
 
 ## Audio: jedno fizyczne wyjście, dwa odtwarzacze
 
-MPD i Raspotify używają nazwanego PCM ALSA **`kadius`**, tj. `plug → dmix → hw:CARD=Headphones,DEV=0`, S16 stereo 48 kHz. `plug` konwertuje format/częstotliwość. `dmix` ma stały klucz IPC i uprawnienia umożliwiające dostęp różnym użytkownikom; dotyczy lokalnych kont urządzenia. Nie dodawaj niezaufanych użytkowników do takiego urządzenia. Instalator dopisuje include `/etc/kadius/asound.conf` do `/etc/asound.conf`, nie zmienia domyślnego PCM.
+MPD i Raspotify używają nazwanego PCM ALSA **`kadius`**, tj. `plug → hw:CARD=Headphones,DEV=0`. `plug` konwertuje format/częstotliwość. Dostęp współdzielony jest w czasie: tylko jedno źródło gra w danej chwili, z osobną głośnością programową każdego odtwarzacza. Pierwszy profil `dmix` blokował odtwarzanie na przetestowanym `bcm2835 Headphones`; test bezpośredni i radio przez `plug` zostały potwierdzone odsłuchem. Instalator dopisuje include `/etc/kadius/asound.conf` do `/etc/asound.conf`, nie zmienia domyślnego PCM.
 
-`dmix` zapobiega „device busy”, ale sam **mieszałby** strumienie. Dlatego aplikacja serializuje przełączanie:
+Aplikacja serializuje przełączanie, aby oba odtwarzacze nie otwierały wyjścia jednocześnie:
 
 | Wybór | Kolejność |
 | --- | --- |
-| Radio / zmiana stacji | `systemctl stop raspotify` → MPD stop/clear/add/setvol/play |
-| Spotify | MPD stop → `systemctl start raspotify` → wybór muzyki w telefonie |
-| Spotify zaczyna grać | synchroniczny hook `sink/running` dodatkowo zatrzymuje MPD |
-| STOP Spotify | zatrzymanie Raspotify; ponowne włączenie przyciskiem Spotify |
+| Radio / zmiana stacji | stop usługi Spotify → MPD stop/clear/add/setvol/play |
+| Spotify | MPD stop → start usługi Spotify → wybór muzyki w telefonie |
+| Spotify zaczyna grać (Raspotify) | synchroniczny hook `sink/running` dodatkowo zatrzymuje MPD |
+| STOP Spotify | zatrzymanie wybranej usługi; ponowne włączenie przyciskiem Spotify |
 
-Jeżeli zatrzymanie Raspotify nie powiedzie się, aplikacja **nie uruchamia radia**. Podczas słuchania radia Raspotify jest wyłączone, więc telefon nie przejmuje audio w tle. Nie ma automatycznego powrotu radia po zakończeniu Spotify. Po restarcie urządzenie wraca do trybu odbiornika Spotify, radio nie startuje samoczynnie. Restart samego interfejsu nie przerywa działającego Connect. Ręczne uruchamianie MPD/Raspotify poza aplikacją omija tę politykę.
+Wybrana usługa to `raspotify.service` albo `kadius-soloist.service`. Dla Soloist jego prywatny PulseAudio również korzysta z PCM `kadius` i jest zatrzymywany razem z odtwarzaczem. Dokładne reguły sudo są zmieniane podczas migracji; UI nadal nie otrzymuje dowolnego shella jako root.
 
-Uprawnienia sudo użytkownika UI ograniczono do dwóch dokładnych komend start/stop `raspotify.service`; nie ma dowolnego shella jako root. W usługach celowo nie włączono `NoNewPrivileges` dla UI, bo blokowałoby sudo. MPD słucha tylko na loopback. Lokalna sieć nie otrzymuje interfejsu sterowania MPD.
+Jeżeli zatrzymanie usługi Spotify nie powiedzie się, aplikacja **nie uruchamia radia**. Podczas słuchania radia klient Spotify jest wyłączony, więc telefon nie przejmuje audio w tle. Nie ma automatycznego powrotu radia po zakończeniu Spotify. Po restarcie urządzenie wraca do trybu odbiornika Spotify, radio nie startuje samoczynnie. Restart samego interfejsu nie przerywa działającego Connect. Ręczne uruchamianie odtwarzaczy poza aplikacją omija tę politykę.
+
+Uprawnienia sudo użytkownika UI ograniczono do dwóch dokładnych komend start/stop wybranej usługi Spotify; nie ma dowolnego shella jako root. W usługach celowo nie włączono `NoNewPrivileges` dla UI, bo blokowałoby sudo. MPD słucha tylko na loopback. Lokalna sieć nie otrzymuje interfejsu sterowania MPD.
 
 Jeżeli karta ma inne ID, przekaż np. `sudo bash scripts/install.sh --alsa-card TWOJE_ID`. Potwierdź rzeczywiste ID przez `aplay -l`. Po zmianie urządzenia zrestartuj oba odtwarzacze. Wyjście jack jest analogowe, jakość może być ograniczona; HDMI nie jest celem tej konfiguracji.
 
@@ -102,7 +134,26 @@ sudo udevadm trigger --subsystem-match=backlight
 
 Wpisz znalezioną ścieżkę do `backlight.path`. Reguła pozwala grupie `video` zmieniać jasność; aplikacja odczytuje `max_brightness`, używa `day_percent` / `night_percent` i przy prawidłowym zamknięciu przywraca wartość początkową. Nie zapisuje do sysfs w demo. Jeśli panel nie ma sterownika podświetlenia, potrzebuje rozwiązania producenta. Niektóre ekrany mają minimalną skuteczną jasność wyższą niż 1.
 
-## Opcjonalne Spotify OAuth / sterowanie ekranem
+## Oficjalny Spotify Soloist — migracja i lokalne sterowanie
+
+Soloist ma oficjalne wydanie ARM32 i działa na tym samym Raspbian Trixie. Wymaga własnego klucza z [panelu Soloist](https://developer.spotify.com/dashboard/soloist). To klucz Soloist, nie Client ID ani token Web API. Program jest pobierany wyłącznie od Spotify; repozytorium nie zawiera jego binariów. [Wydania i architektury](https://developer.spotify.com/documentation/soloist/reference/downloads-and-updates).
+
+Po instalacji bazowej:
+
+```bash
+sudo bash scripts/install-soloist.sh
+sudo python3 scripts/set-soloist-key.py
+```
+
+Drugie polecenie pyta o klucz lokalnie, bez echa i bez umieszczania go w historii shella. Zapisuje `/etc/kadius/soloist.key` jako root/0600; systemd przekazuje go usłudze przez LoadCredential. Oficjalny program przyjmuje klucz jako argument, dlatego pełna lista argumentów procesu może ujawniać go lokalnym administratorom/innym kontom z dostępem do procesów: nie publikuj `ps args`, pełnego `systemctl status kadius-soloist` ani nieprzejrzanych logów. Nie wpisuj klucza do czatu, konfiguracji JSON ani repozytorium.
+
+Migracja ustawia `spotify_backend=soloist`, wyłącza Raspotify i zmienia dokładne reguły sudo UI na start/stop `kadius-soloist.service`. Tworzy konto `kadius-spotify` i prywatny PulseAudio z pojedynczym wyjściem ALSA `kadius`, z wyłączonym mmap/timer scheduling dla sterownika bcm2835. Pulse nie ma dostępu sieciowego: używa gniazda Unix w katalogu 0700. Jednostka Pulse jest zatrzymywana razem z Soloist przed radiem. Automatyczne jednostki PulseAudio użytkownika są wyłączane globalnie na tym dedykowanym urządzeniu.
+
+Sterowanie Soloist i metadane używają lokalnego `soloist ctl` / WebSocket `127.0.0.1:9090`. API nie jest uwierzytelniane przez Soloist, więc wiążemy je tylko z loopback; nie wystawiaj tego portu do LAN ani Internetu. Przyciski pauzy, następny/poprzedni i głośność nie wymagają OAuth Web API. Pierwsze parowanie nadal wykonaj z oficjalnej aplikacji Spotify w tej samej sieci. [Lokalne sterowanie](https://developer.spotify.com/documentation/soloist/reference/soloist-ctl).
+
+**Wydania Soloist wygasają po 90 dniach.** Aktualizacja jest ręczna: ponów `sudo bash scripts/install-soloist.sh`. Skrypt pobiera bieżące oficjalne wydanie, zachowuje klucz i katalog sesji, pozostawia poprzedni plik binarny jako `/usr/local/bin/soloist.previous`. Wykonuj aktualizację poza odsłuchem — restartuje usługę. Cache Soloist jest ograniczony do 100 MB na karcie SD, nie RAM. [Warunki wydania i aktualizacje](https://developer.spotify.com/documentation/soloist).
+
+## Opcjonalne Spotify OAuth — tylko backend Raspotify
 
 1. Utwórz aplikację w Spotify Developer Dashboard, włącz Web API, dodaj dokładny redirect URI **`http://127.0.0.1:8888/callback`**. W Development Mode upewnij się, że konto ma dostęp do aplikacji zgodnie z aktualnymi zasadami Spotify.
 2. Skopiuj **Client ID** do `spotify_client_id` w `/etc/kadius/clock.json`. To identyfikator publiczny, nie sekret. Nazwa `spotify_device_name` musi odpowiadać `LIBRESPOT_NAME` z `/etc/raspotify/conf`. Jeżeli masz wiele urządzeń o tej nazwie, ustaw jednoznaczny `spotify_device_id`; identyfikatory mogą się zmieniać.
@@ -130,7 +181,7 @@ Zakresy: `user-read-playback-state`, `user-modify-playback-state`, `user-read-cu
 
 Interfejs odświeża się 10 FPS, w nocy 2 FPS; nie ma animowanego analizatora, skanowania biblioteki ani przeglądarki. Pygame inicjalizuje tylko ekran i fonty, **nie mikser audio**. Jeden wątek serializuje sterowanie/odczyt odtwarzacza, drugi pogodę i okładki. Timeout pojedynczego połączenia sieciowego: 6 s; komendy systemd: 20 s. UI pozostaje responsywne, choć komendy podczas awarii mogą poczekać na timeout. Zamknięcie ogranicza systemd `TimeoutStopSec`.
 
-UI i Raspotify mają osobno `MemoryHigh=180M`, `MemoryMax=256M`; MPD używa bufora 2 MB. To limity ochronne, **nie zmierzone zużycie na Pi**. Raspotify: 160 kb/s, wyłączony cache audio i cache poświadczeń. `TMPDIR=/var/cache/raspotify` przenosi ewentualne pliki tymczasowe strumienia z `/run` na kartę SD; wyłączenie cache nie oznacza całkowitego braku zapisów tymczasowych. Pogoda zapisuje mały JSON co 15 min; okładki bez cache na dysku. Monitoruj `free -h` i `systemd-cgtop`. Nie wyłączaj dostępnego swap/zram przed pomiarem; ogranicz logi journald na karcie SD według potrzeb. Wyłączony cache poświadczeń może wymagać ponownego wybrania odbiornika po restarcie.
+UI i Raspotify mają osobno `MemoryHigh=180M`, `MemoryMax=256M`; ich egzekwowanie wymaga kontrolera pamięci cgroups (na przetestowanej karcie nie był aktywny). MPD używa bufora 2 MB. W krótkim pomiarze prawdziwego Pi UI framebuffer zajmowało około 47 MB RSS; nie jest to pomiar szczytowy ani próba 24 h. Raspotify: 160 kb/s, wyłączony cache audio i cache poświadczeń. `TMPDIR=/var/cache/raspotify` przenosi ewentualne pliki tymczasowe strumienia z `/run` na kartę SD; wyłączenie cache nie oznacza całkowitego braku zapisów tymczasowych. Pogoda zapisuje mały JSON co 15 min; okładki bez cache na dysku. Monitoruj `free -h` i `systemd-cgtop`. Nie wyłączaj dostępnego swap/zram przed pomiarem; ogranicz logi journald na karcie SD według potrzeb. Wyłączony cache poświadczeń może wymagać ponownego wybrania odbiornika po restarcie.
 
 ## Uruchomienie i testy na komputerze
 
@@ -154,7 +205,7 @@ Uruchom `sudo bash scripts/doctor.sh`, a następnie wykonaj poniższe próby. Ni
 - Zimny start i restart: ekran 800×480, zegar i polskie znaki, właściwa strefa, dotyk we wszystkich narożnikach, brak konieczności logowania na tty1.
 - Radio: każda skonfigurowana stacja gra przez jack; stop, start, ±5%, zmiana stacji i ICY. `ss -ltnp` potwierdza MPD wyłącznie na loopback, brak aktywnego `mpd.socket`.
 - Spotify Premium: urządzenie widoczne w LAN, pierwszy utwór z telefonu, metadane i okładka (jeśli upstream je dostarcza), następnie lokalne sterowanie po OAuth. Potwierdź, że inne aktywne urządzenie nie jest sterowane.
-- Co najmniej 10 przełączeń radio → Spotify → radio; nigdy dwóch źródeł jednocześnie ani „device busy”. Sprawdź także zatrzymanie/uruchomienie usługi w trakcie gry i restart UI.
+- Co najmniej 10 przełączeń radio → Spotify → radio; nigdy dwóch źródeł jednocześnie ani „device busy”. Sprawdź także zatrzymanie/uruchomienie usługi w trakcie gry i restart UI. Ręczne odtwarzanie ALSA poza aplikacją omija wykluczenie źródeł.
 - Wyłącz Wi-Fi: zegar i dotyk nadal działają, pogoda pozostaje z oznaczeniem wieku, błędy odtwarzania są widoczne. Przywróć sieć, odśwież stację/Connect.
 - Przetestuj harmonogram nocy, ręczne ustawienia, wybudzanie, fizyczne podświetlenie jeśli dostępne. Sprawdź zmianę czasu letni/zimowy przez kontrolowany zegar w testach, nie zmieniaj NTP podczas Spotify.
 - Pozostaw urządzenie na 24 h: zanotuj maksymalny RAM, temperaturę, CPU, stabilność audio, logi i `vcgencmd get_throttled`. Testy lokalne nie zastępują tej próby.
@@ -164,11 +215,13 @@ Uruchom `sudo bash scripts/doctor.sh`, a następnie wykonaj poniższe próby. Ni
 ```bash
 sudo systemctl restart kadius-clock
 sudo journalctl -b -u kadius-clock -u mpd -u raspotify
-sudo systemctl status kadius-clock mpd raspotify
+sudo systemctl show kadius-clock mpd kadius-soloist kadius-pulse -p ActiveState -p Result
 ```
 
 Przed aktualizacją zachowaj konfigurację i kopię tokena w prywatnym miejscu. Zmień kod/pakiet Raspotify dopiero po sprawdzeniu zmian upstream, uruchom ponownie instalator, wykonaj próbę radia i Spotify. Zapisywana lista wersji pakietów jest w katalogu backupu. Nie publikuj pełnych logów librespot z `debug/trace` bez przeglądu — mogą zawierać dane sesji.
 
 Cofnięcie wykonuj przez SSH: zatrzymaj i wyłącz `kadius-clock`, MPD oraz Raspotify; usuń `/etc/systemd/system/kadius-clock.service`, `/etc/systemd/system/raspotify.service.d/kadius.conf` i `/etc/sudoers.d/kadius-clock`; przywróć `/etc/mpd.conf`, `/etc/raspotify/conf` i `/etc/asound.conf` z wybranego backupu. Usuń opcjonalną regułę podświetlenia, jeśli ją instalowałeś. Wykonaj `systemctl daemon-reload`, `systemctl unmask mpd.socket` i przywróć wcześniejsze stany usług/getty według plików `*-enabled.txt` backupu. Włącz `getty@tty1`, jeśli wcześniej działało. Dane aplikacji w `/var/lib/kadius` zawierają prywatny token; zachowaj lub usuń świadomie. Pakiety APT i konta systemowe nie są automatycznie usuwane.
+
+Przy cofaniu migracji Soloist zatrzymaj i wyłącz również `kadius-soloist` oraz `kadius-pulse`, usuń ich jednostki i świadomie zachowaj lub usuń prywatny klucz `/etc/kadius/soloist.key`, sesję `/var/lib/kadius-soloist` oraz cache. Przywróć reguły sudo właściwe dla wybranego backendu. Jeśli potrzebujesz ponownie zwykłego PulseAudio użytkownika, przywróć jego globalne jednostki użytkownika wyłączone przez migrację.
 
 Kod: MIT. Pygame, Pillow, MPD, Raspotify/librespot, strumienie radiowe i Spotify mają własne licencje/warunki. Dane pogodowe: [Open-Meteo](https://open-meteo.com/en/docs), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); atrybucja jest również widoczna na ekranie. Projekt do osobistego użytku, bez certyfikacji Spotify ani Raspberry Pi.

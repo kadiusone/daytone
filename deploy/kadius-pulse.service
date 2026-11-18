@@ -1,0 +1,26 @@
+[Unit]
+Description=Private analog audio sink for KADIUS Soloist
+PartOf=kadius-soloist.service
+StopWhenUnneeded=yes
+After=sound.target
+
+[Service]
+Type=simple
+User=kadius-spotify
+Group=kadius-spotify
+SupplementaryGroups=audio
+RuntimeDirectory=kadius-soloist
+RuntimeDirectoryMode=0700
+StateDirectory=kadius-soloist
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/kadius-soloist
+Environment=XDG_RUNTIME_DIR=/run/kadius-soloist
+ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disable-shm=yes --disallow-exit --log-target=journal -n --file=/etc/kadius/pulse.pa
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes

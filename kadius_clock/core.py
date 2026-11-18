@@ -57,6 +57,8 @@ def load_config(path):
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     ZoneInfo(cfg["timezone"])
+    if cfg.get("spotify_backend", "raspotify") not in ("raspotify", "soloist"):
+        raise ValueError("spotify_backend musi być raspotify lub soloist")
     minutes(cfg["night"]["start"])
     minutes(cfg["night"]["end"])
     if not cfg["stations"] or len(cfg["stations"]) > 100:

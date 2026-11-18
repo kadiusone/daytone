@@ -5,12 +5,14 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 ALSA_CARD=Headphones
 DEB=""
 DRY_RUN=0
+USE_SOLOIST=0
 while (($#)); do
     case "$1" in
         --dry-run) DRY_RUN=1; shift ;;
+        --soloist) USE_SOLOIST=1; shift ;;
         --alsa-card) ALSA_CARD=${2:?Missing ALSA card ID}; shift 2 ;;
         --raspotify-deb) DEB=${2:?Missing .deb path}; shift 2 ;;
-        *) echo "Usage: sudo $0 [--dry-run] [--alsa-card Headphones] [--raspotify-deb /path/file.deb]"; exit 2 ;;
+        *) echo "Usage: sudo $0 [--dry-run] [--soloist] [--alsa-card Headphones] [--raspotify-deb /path/file.deb]"; exit 2 ;;
     esac
 done
 [[ "$ALSA_CARD" =~ ^[a-zA-Z0-9_]+$ ]] || { echo "Invalid ALSA card ID"; exit 2; }
@@ -18,15 +20,16 @@ if ((DRY_RUN)); then
     cat <<EOF
 Install plan (no changes):
   Target: Raspberry Pi OS Lite, Debian 13/Trixie, armhf or arm64
-  apt: python3, pygame, Pillow, mpd, mpc, ALSA, fonts, sudo, curl
+  apt: python3, pygame, Pillow, EGL/GLES/Mesa DRI, mpd, mpc, ALSA, fonts, sudo, curl
   Raspotify: ${DEB:-official HTTPS .deb for dpkg architecture}
-  ALSA named PCM kadius -> dmix -> hw:CARD=$ALSA_CARD,DEV=0
+  ALSA named PCM kadius -> plug -> hw:CARD=$ALSA_CARD,DEV=0 (exclusive source switching)
   Back up managed files to /var/backups/kadius/<timestamp>
   Copy Python package to /opt/kadius, config to /etc/kadius
   Create kadius and raspotify system users; exact start/stop sudo rules
   Bind MPD to loopback; disable mpd.socket and getty@tty1
   Enable MPD, Raspotify and KADIUS systemd units
   Preserve existing /etc/kadius/clock.json on repeat installs
+  Migrate to official Soloist after base install: $USE_SOLOIST (1=yes)
 EOF
     exit 0
 fi
@@ -40,6 +43,9 @@ source /etc/os-release
 ARCH=$(dpkg --print-architecture)
 [[ "$ARCH" == armhf || "$ARCH" == arm64 ]] || { echo "Unsupported architecture: $ARCH"; exit 1; }
 [[ -z "$DEB" || -f "$DEB" ]] || { echo "Missing .deb"; exit 1; }
+if [[ -f /etc/kadius/clock.json ]] && python3 -c 'import json; c=json.load(open("/etc/kadius/clock.json")); raise SystemExit(0 if c.get("spotify_backend") == "soloist" else 1)'; then
+    USE_SOLOIST=1
+fi
 BACKUP="/var/backups/kadius/$(date -u +%Y%m%dT%H%M%S)-$$"
 install -d -m 0700 "$BACKUP"
 backup() {
@@ -51,6 +57,7 @@ backup() {
 }
 for file in /etc/mpd.conf /etc/raspotify/conf /etc/asound.conf /etc/kadius/clock.json \
     /etc/kadius/asound.conf /etc/systemd/system/kadius-clock.service \
+    /etc/kadius/display.env \
     /etc/systemd/system/raspotify.service.d/kadius.conf /etc/sudoers.d/kadius-clock; do
     backup "$file"
 done
@@ -58,7 +65,8 @@ systemctl is-enabled getty@tty1.service > "$BACKUP/getty-enabled.txt" 2>/dev/nul
 systemctl is-enabled mpd.socket > "$BACKUP/mpd-socket-enabled.txt" 2>/dev/null || true
 apt-get update
 apt-get install -y --no-install-recommends python3 python3-pygame python3-pil mpd mpc \
-    alsa-utils fonts-dejavu-core sudo curl ca-certificates avahi-daemon
+    alsa-utils fonts-dejavu-core sudo curl ca-certificates avahi-daemon \
+    libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
 if [[ -z "$DEB" ]]; then
@@ -94,6 +102,9 @@ chmod -R go-w /opt/kadius
 if [[ ! -f /etc/kadius/clock.json ]]; then
     install -m 0644 "$ROOT/config/clock.json" /etc/kadius/clock.json
 fi
+if [[ ! -f /etc/kadius/display.env ]]; then
+    install -m 0644 "$ROOT/deploy/display.env" /etc/kadius/display.env
+fi
 sed "s/CARD=Headphones/CARD=$ALSA_CARD/" "$ROOT/deploy/asound.conf" > /etc/kadius/asound.conf
 touch /etc/asound.conf
 if ! grep -qF '</etc/kadius/asound.conf>' /etc/asound.conf; then
@@ -114,6 +125,11 @@ if ! aplay -l | grep -qF "[$ALSA_CARD]"; then
 fi
 systemctl disable --now getty@tty1.service
 systemctl daemon-reload
-systemctl enable --now mpd.service raspotify.service kadius-clock.service
+if ((USE_SOLOIST)); then
+    systemctl enable --now mpd.service
+    bash "$ROOT/scripts/install-soloist.sh"
+else
+    systemctl enable --now mpd.service raspotify.service kadius-clock.service
+fi
 dpkg-query -W python3-pygame python3-pil mpd raspotify > "$BACKUP/package-versions.txt"
 echo "Installed. Backups: $BACKUP. Run scripts/doctor.sh, then hardware acceptance in README."

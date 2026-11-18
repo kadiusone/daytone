@@ -4,6 +4,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 spotify-token.json
+soloist.key
 config/local.json
 outputs/
 dist/

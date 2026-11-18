@@ -21,7 +21,7 @@ AMBER = (237, 185, 115)
 
 
 class UI:
-    def __init__(self, cfg, player, windowed=False):
+    def __init__(self, cfg, player, windowed=False, framebuffer=False):
         import pygame
         self.pg, self.cfg, self.player = pygame, cfg, player
         pygame.display.init()
@@ -29,6 +29,13 @@ class UI:
         self.screen = pygame.display.set_mode((800, 480), 0 if windowed else pygame.FULLSCREEN)
         pygame.display.set_caption("KADIUS Music Clock")
         pygame.mouse.set_visible(windowed)
+        self.output = None
+        if framebuffer:
+            from .framebuffer import Framebuffer
+            self.output = Framebuffer(pygame, os.environ.get("KADIUS_FB_DEVICE", "/dev/fb0"),
+                                      os.environ.get("KADIUS_TOUCH_DEVICE", "/dev/input/event0"))
+        logging.info("Display initialized: %s %s", "fbdev" if framebuffer else pygame.display.get_driver(),
+                     self.output.size if self.output else self.screen.get_size())
         self.canvas = pygame.Surface((800, 480))
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         self.fonts = {size: pygame.font.Font(font_path if Path(font_path).exists() else None, size)
@@ -160,6 +167,9 @@ class UI:
         self.present()
 
     def present(self):
+        if self.output:
+            self.output.present(self.canvas)
+            return
         if self.screen.get_size() == (800, 480):
             self.screen.blit(self.canvas, (0, 0))
         else:
@@ -188,16 +198,21 @@ def main():
     parser.add_argument("--config", default="/etc/kadius/clock.json")
     parser.add_argument("--demo", action="store_true", help="No network, audio or systemd operations")
     parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--display", choices=("sdl", "framebuffer"), default=os.environ.get("KADIUS_DISPLAY", "sdl"))
     parser.add_argument("--frames", type=int, default=0, help="Exit after N frames; smoke tests")
     parser.add_argument("--screenshot", help="Save final frame to PNG")
     args = parser.parse_args()
+    if args.display == "framebuffer":
+        if args.demo:
+            parser.error("Use --display sdl for a demo without hardware access")
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
     os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = load_config(args.config)
     if args.demo:
         cfg["backlight"]["path"] = ""  # Demo must never change hardware.
     player = Player(cfg, demo=args.demo)
-    ui = UI(cfg, player, args.windowed)
+    ui = UI(cfg, player, args.windowed, framebuffer=args.display == "framebuffer")
     running = True
 
     def stop(*_):
@@ -211,6 +226,9 @@ def main():
     frames = 0
     try:
         while running:
+            if ui.output:
+                for point in ui.output.touches():
+                    ui.touch(point)
             for event in ui.pg.event.get():
                 if event.type == ui.pg.QUIT or (event.type == ui.pg.KEYDOWN and event.key == ui.pg.K_ESCAPE):
                     running = False
@@ -232,6 +250,8 @@ def main():
             ui.backlight.restore()
         except OSError:
             pass
+        if ui.output:
+            ui.output.close()
         ui.pg.quit()
 
 

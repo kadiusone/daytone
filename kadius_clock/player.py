@@ -15,10 +15,12 @@ from .spotify import Spotify
 log = logging.getLogger(__name__)
 
 
-def service(action):
+def service(action, unit="raspotify.service"):
     if action not in ("start", "stop"):
         raise ValueError("Unsupported service operation")
-    subprocess.run(["sudo", "-n", "/usr/bin/systemctl", action, "raspotify.service"],
+    if unit not in ("raspotify.service", "kadius-soloist.service"):
+        raise ValueError("Unsupported audio service")
+    subprocess.run(["sudo", "-n", "/usr/bin/systemctl", action, unit],
                    check=True, timeout=20, capture_output=True)
 
 
@@ -26,14 +28,19 @@ class Player:
     def __init__(self, cfg, demo=False):
         self.cfg, self.demo = cfg, demo
         self.mpd = MPD(cfg["mpd_host"], cfg["mpd_port"])
-        self.spotify = Spotify(cfg)
+        self.use_soloist = cfg.get("spotify_backend") == "soloist"
+        if self.use_soloist:
+            from .soloist import Soloist
+            self.spotify = Soloist(cfg)
+        else:
+            self.spotify = Spotify(cfg)
         self.commands = queue.Queue(maxsize=8)
         self.stopping = threading.Event()
         self.lock = threading.Lock()
         self.data = {"source": "spotify", "state": "stopped", "title": "Wybierz KADIUS w Spotify",
                      "artist": "Spotify Connect • Premium", "cover_url": "", "art": None,
                      "station": 0, "volume": 50, "error": "", "weather": {},
-                     "api": self.spotify.configured, "busy": False}
+                     "api": self.spotify.configured or demo, "busy": False}
         self.weather = Weather(cfg["weather"], Path(cfg["state_dir"]) / "weather.json")
         self.threads = []
         self.next_api = 0
@@ -43,6 +50,12 @@ class Player:
     def snapshot(self):
         with self.lock:
             return dict(self.data)
+
+    def source_service(self, action):
+        if self.use_soloist:
+            service(action, "kadius-soloist.service")
+        else:
+            service(action)
 
     def update(self, **kwargs):
         with self.lock:
@@ -89,7 +102,7 @@ class Player:
         state = self.snapshot()
         if action == "station":
             station = self.cfg["stations"][value]
-            service("stop")  # Fail closed: never play radio if Spotify could not be stopped.
+            self.source_service("stop")  # Never play radio if Spotify could not be stopped.
             self.connect_enabled = False
             self.update(source="radio", station=value, state="stopped", title=station["name"],
                         artist="Radio internetowe", cover_url=station.get("cover", ""))
@@ -98,7 +111,7 @@ class Player:
         elif action == "spotify":
             self.mpd.commands(("stop",))
             self.started_at = time.time()
-            service("start")
+            self.source_service("start")
             self.connect_enabled = True
             self.update(source="spotify", state="stopped", title="Wybierz KADIUS w Spotify",
                         artist="Spotify Connect • Premium", cover_url="")
@@ -107,7 +120,7 @@ class Player:
             if state["source"] == "radio":
                 self.mpd.commands(("stop",))
             else:
-                service("stop")  # Also works without OAuth; Spotify button re-enables discovery.
+                self.source_service("stop")  # Spotify button re-enables discovery.
                 self.connect_enabled = False
             self.update(state="stopped", title="Odtwarzanie zatrzymane", cover_url="")
         elif action == "toggle":
@@ -149,9 +162,9 @@ class Player:
             return
         if not self.connect_enabled:
             return
-        event = read_json(self.cfg["spotify_events"], {})
+        event = {} if self.use_soloist else read_json(self.cfg["spotify_events"], {})
         # Ignore events left by the previous service invocation.
-        if event.get("updated_at", 0) >= self.started_at:
+        if event and event.get("updated_at", 0) >= self.started_at:
             self.update(state=event.get("state", "stopped"),
                         title=event.get("title") or "Wybierz KADIUS w Spotify",
                         artist=event.get("artist") or "Spotify Connect • Premium",
@@ -167,7 +180,7 @@ class Player:
                             artist=", ".join(a["name"] for a in item.get("artists", [])) or
                                    (item.get("show") or {}).get("name", "Spotify"),
                             cover_url=images[-1]["url"] if images else "",
-                            volume=(playback.get("device") or {}).get("volume_percent") or 0)
+                            volume=(playback.get("device") or {}).get("volume_percent") or 0, error="")
 
     def run(self):
         # Restarting UI does not interrupt an active Connect session.

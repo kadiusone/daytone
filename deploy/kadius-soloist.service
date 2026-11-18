@@ -1,0 +1,40 @@
+[Unit]
+Description=Official Spotify Soloist for KADIUS Music Clock
+Requires=kadius-pulse.service
+After=kadius-pulse.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/kadius/soloist.key
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=kadius-spotify
+Group=kadius-spotify
+SupplementaryGroups=audio
+WorkingDirectory=/opt/kadius
+Environment=PYTHONPATH=/opt/kadius
+Environment=HOME=/var/lib/kadius-soloist
+Environment=PULSE_SERVER=unix:/run/kadius-soloist/pulse.sock
+Environment=XDG_RUNTIME_DIR=/run/kadius-soloist
+LoadCredential=spotify-key:/etc/kadius/soloist.key
+StateDirectory=kadius-soloist
+StateDirectoryMode=0700
+CacheDirectory=kadius-soloist
+CacheDirectoryMode=0700
+ExecStart=/usr/bin/python3 -m kadius_clock.soloist_runner
+Restart=on-failure
+RestartPreventExitStatus=10
+RestartSec=5
+TimeoutStopSec=8
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+MemoryHigh=180M
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

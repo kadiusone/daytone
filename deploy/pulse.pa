@@ -1,0 +1,7 @@
+.fail
+load-module module-native-protocol-unix socket=/run/kadius-soloist/pulse.sock auth-anonymous=1
+# The private socket is inside a 0700 directory owned by kadius-spotify.
+# Disable mmap/timer scheduling on the firmware-backed bcm2835 analogue sink.
+load-module module-alsa-sink device=kadius sink_name=kadius channels=2 rate=44100 mmap=0 tsched=0
+set-default-sink kadius
+set-sink-volume kadius 65536
