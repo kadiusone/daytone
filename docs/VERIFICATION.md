@@ -48,6 +48,8 @@ Prywatny PulseAudio wykorzystuje gniazdo Unix w katalogu 0700 i analogowe wyjśc
 
 Wykryto i naprawiono regresję: puste zdarzenie starej ścieżki Raspotify nadpisywało stan playing pomiędzy odczytami Soloist. Test regresji i użytkownik potwierdzili stabilny napis, widoczną okładkę i działające PAUZA/GRAJ. Raspotify pozostaje wyłączone na docelowym Pi. Wydania Soloist wygasają po 90 dniach; aktualizacja jest ręczna przez ponowienie scripts/install-soloist.sh, z zachowaniem klucza i sesji.
 
+Ostatni pełny restart po migracji potwierdzono przez zmianę boot_id. Po rozruchu kadius-clock, kadius-soloist i kadius-pulse miały ActiveState=active / SubState=running / Result=success. Log UI potwierdził inicjalizację fbdev 800×480. Soloist API odpowiadało na loopback, logged in=yes i active device=yes — sesja przetrwała restart. MPD pozostało w pauzie, więc radio nie uruchomiło się samoczynnie. Harmonogram nocny przywrócono do 22:00–07:00.
+
 ## Sieć i materiały
 
 Żywe API Open-Meteo Kielce odpowiedziało poprawnymi polami temperatury, odczuwalnej, kodu WMO i wiatru. Cztery strumienie SomaFM (Groove Salad, Drone Zone, Secret Agent, DEF CON) zwróciły HTTP 200 / audio/mpeg; z każdego pobrano 2048 bajtów. Powtórzenie: python3 scripts/check_network.py.
