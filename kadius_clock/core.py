@@ -31,6 +31,19 @@ def read_json(path, default=None):
         return default
 
 
+SAVER_TIMEOUTS = (30, 60, 120, 300)
+
+
+def load_display_settings(path):
+    settings = read_json(path, {}) if path is not None else {}
+    if not isinstance(settings, dict):
+        settings = {}
+    enabled = settings.get("saver_enabled", True)
+    timeout = settings.get("saver_seconds", 60)
+    return {"saver_enabled": enabled if isinstance(enabled, bool) else True,
+            "saver_seconds": timeout if type(timeout) is int and timeout in SAVER_TIMEOUTS else 60}
+
+
 def minutes(value):
     parsed = datetime.strptime(value, "%H:%M")
     return parsed.hour * 60 + parsed.minute
@@ -61,8 +74,8 @@ def load_config(path):
         raise ValueError("spotify_backend musi być raspotify lub soloist")
     minutes(cfg["night"]["start"])
     minutes(cfg["night"]["end"])
-    if not cfg["stations"] or len(cfg["stations"]) > 100:
-        raise ValueError("Skonfiguruj od 1 do 100 stacji")
+    if not isinstance(cfg["stations"], list) or len(cfg["stations"]) > 100:
+        raise ValueError("Skonfiguruj od 0 do 100 stacji")
     for station in cfg["stations"]:
         if not station["name"].strip():
             raise ValueError("Stacja musi mieć nazwę")

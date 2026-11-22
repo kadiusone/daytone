@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from kadius_clock.core import Backlight, atomic_json, http_url, is_night, load_config
+from kadius_clock.core import Backlight, atomic_json, http_url, is_night, load_config, load_display_settings
 from kadius_clock.events import merge_event
 from kadius_clock.mpd import MPD, MPDError, quote
 from kadius_clock.net import Weather, fetch
@@ -36,7 +36,7 @@ class ClockTests(unittest.TestCase):
         self.assertFalse(is_night(datetime(2026, 1, 1, 12), "12:00", "12:00"))
 
     def test_config_rejects_bad_station_and_bad_coordinates(self):
-        for change in (lambda c: c.update(stations=[]),
+        for change in (lambda c: c.update(stations=[{}] * 101),
                        lambda c: c["stations"][0].update(url="file:///etc/passwd"),
                        lambda c: c["weather"].update(latitude=91),
                        lambda c: c["night"].update(start="25:00")):
@@ -46,6 +46,19 @@ class ClockTests(unittest.TestCase):
             atomic_json(path, cfg)
             with self.assertRaises(ValueError):
                 load_config(path)
+
+    def test_display_settings_defaults_validation_and_reload(self):
+        path = Path(self.temp.name) / "display.json"
+        defaults = {"saver_enabled": True, "saver_seconds": 60}
+        self.assertEqual(load_display_settings(path), defaults)
+        for invalid in ([], {"saver_enabled": "false", "saver_seconds": True},
+                        {"saver_seconds": 0}, {"saver_seconds": 999}):
+            atomic_json(path, invalid)
+            self.assertEqual(load_display_settings(path), defaults)
+        atomic_json(path, {"saver_enabled": False, "saver_seconds": 120})
+        self.assertEqual(load_display_settings(path), {"saver_enabled": False, "saver_seconds": 120})
+        path.write_text("invalid json")
+        self.assertEqual(load_display_settings(path), defaults)
 
     def test_url_rejects_credentials_and_non_https_covers(self):
         for value in ("http://user:pass@example.com", "file:///tmp/a", "https://x/\nhello"):
@@ -244,7 +257,7 @@ class ClockTests(unittest.TestCase):
 
     def test_spotify_commands_always_target_kadius_id(self):
         spotify = Spotify(self.cfg)
-        spotify.request = Mock(side_effect=[{"devices": [{"id": "kadius-id", "name": "KADIUS Music Clock"}]}, None])
+        spotify.request = Mock(side_effect=[{"devices": [{"id": "kadius-id", "name": "Daytone"}]}, None])
         spotify.control("next")
         self.assertEqual(spotify.request.call_args.args, ("POST", "/me/player/next?device_id=kadius-id"))
 
@@ -282,6 +295,20 @@ class ClockTests(unittest.TestCase):
         svc.assert_not_called()
         net.assert_not_called()
         self.assertFalse(player.threads)
+
+    def test_cover_resource_preserves_aspect_and_bounds(self):
+        from PIL import Image
+        image = io.BytesIO()
+        Image.new("RGB", (800, 400), "green").save(image, format="PNG")
+        player = Player(self.cfg)
+        player.update(cover_url="https://example.com/cover.png")
+        with patch.object(player.weather, "update", return_value={}), \
+                patch("kadius_clock.player.fetch", return_value=image.getvalue()), \
+                patch.object(player.stopping, "is_set", side_effect=[False, True]), \
+                patch.object(player.stopping, "wait"):
+            player.resources()
+        with Image.open(io.BytesIO(player.snapshot()["art"])) as result:
+            self.assertEqual(result.size, (384, 192))
 
 
 class UITests(unittest.TestCase):
@@ -322,6 +349,51 @@ class UITests(unittest.TestCase):
         self.ui.render(datetime(2026, 11, 18, 23))
         self.assertFalse(self.ui.night)
 
+    def test_weather_details_and_return_do_not_send_audio_commands(self):
+        day = datetime(2026, 11, 21, 12)
+        with patch.object(self.player, "submit") as submit:
+            self.ui.render(day)
+            self.ui.touch((190, 350))
+            with patch.object(self.ui, "text", wraps=self.ui.text) as text:
+                self.ui.render(day)
+                labels = [call.args[0] for call in text.call_args_list]
+                self.assertIn("Dane: Open-Meteo.com", labels)
+                self.assertTrue(any(str(label).startswith("Aktualizacja:") for label in labels))
+            self.ui.touch((190, 350))
+            self.ui.render(day)
+        self.assertFalse(self.ui.weather_details)
+        submit.assert_not_called()
+
+    def test_radio_has_one_toggle_and_spotify_retains_disconnect(self):
+        day = datetime(2026, 11, 21, 12)
+        self.player.submit("station", 0)
+        self.ui.render(day)
+        self.assertNotIn("stop", [action for _, action, _ in self.ui.buttons])
+        self.ui.touch((170, 430))
+        self.assertEqual(self.player.snapshot()["state"], "paused")
+        self.ui.render(day)
+        self.ui.touch((170, 430))
+        self.assertEqual(self.player.snapshot()["state"], "playing")
+        self.player.submit("spotify")
+        self.ui.render(day)
+        self.ui.touch((380, 430))
+        self.assertEqual(self.player.snapshot()["state"], "stopped")
+
+    def test_spotify_guidance_only_without_session_and_weather_warning(self):
+        day = datetime(2026, 11, 21, 12)
+        for playback, title, expected in (("playing", "Utwór", False),
+                                          ("paused", "Utwór", False),
+                                          ("stopped", "Wybierz Daytone w Spotify", True)):
+            self.player.update(state=playback, title=title)
+            with patch.object(self.ui, "text", wraps=self.ui.text) as text:
+                self.ui.render(day)
+                self.assertEqual(any(call.args[0] == "Wybierz Daytone" for call in text.call_args_list), expected)
+        weather = dict(self.player.snapshot()["weather"], fetched_at=1)
+        self.player.update(weather=weather)
+        with patch.object(self.ui, "button", wraps=self.ui.button) as button:
+            self.ui.render(day)
+            self.assertTrue(any("Nieaktualna pogoda" in call.args[1] for call in button.call_args_list))
+
     def test_oversize_metadata_and_cover_render(self):
         from PIL import Image
         image = io.BytesIO()
@@ -331,6 +403,217 @@ class UITests(unittest.TestCase):
         self.player.submit("station", 0)
         self.ui.render(datetime(2026, 11, 18, 12))
         self.assertIsNotNone(self.ui.art_surface)
+
+    def test_station_list_paging_return_and_selection(self):
+        day = datetime(2026, 11, 21, 12)
+        self.cfg["stations"] += [{"name": "Długa nazwa polskiej stacji radiowej", "url": "https://example.com/radio"}]
+        from kadius_clock.stations import seed_stations
+        self.player.update(stations=seed_stations(self.cfg["stations"]))
+        self.player.submit("station", 0)
+        self.ui.render(day)
+        with patch.object(self.player, "submit", wraps=self.player.submit) as submit:
+            self.ui.touch((640, 324))
+            self.ui.render(day)
+            self.assertTrue(self.ui.station_list)
+            self.assertEqual(len([a for _, a, _ in self.ui.buttons if a == "station"]), 4)
+            self.ui.touch((700, 334))
+            self.ui.render(day)
+            self.assertEqual(self.ui.page, 1)
+            self.assertEqual(len([a for _, a, _ in self.ui.buttons if a == "station"]), 1)
+            self.ui.touch((700, 104))  # Return does not change the current stream.
+            self.ui.render(day)
+            submit.assert_not_called()
+            self.assertFalse(self.ui.station_list)
+            self.ui.touch((640, 324))
+            self.ui.render(day)
+            self.ui.touch((700, 334))
+            self.ui.render(day)
+            self.ui.touch((150, 174))
+            submit.assert_called_once_with("station", self.player.snapshot()["stations"][4]["id"])
+        self.ui.render(day)
+        self.assertFalse(self.ui.station_list)
+        self.assertEqual(self.player.snapshot()["station"], 4)
+
+    def test_title_wraps_within_two_lines_and_fits_station_labels(self):
+        title = "Żółć i Łódź " * 20
+        with patch.object(self.ui, "text") as text:
+            self.ui.wrapped_text(title, (524, 163), 28, 248)
+            self.assertEqual(len(text.call_args_list), 2)
+            self.assertEqual(text.call_args_list[1].args[1][1], 197)
+            for call in text.call_args_list:
+                fitted = self.ui.fit_text(call.args[0], 28, 248)
+                self.assertLessEqual(self.ui.fonts[28].size(fitted)[0], 248)
+            self.assertTrue(self.ui.fit_text(text.call_args_list[-1].args[0], 28, 248).endswith("…"))
+        fitted = self.ui.fit_text(title, 18, 332)
+        self.assertLessEqual(self.ui.fonts[18].size(fitted)[0], 332)
+
+    def test_dashboard_touch_targets_and_artwork_cache(self):
+        from PIL import Image
+        image = io.BytesIO()
+        Image.new("RGB", (192, 192), "green").save(image, format="PNG")
+        self.player.update(art=image.getvalue(), volume=100)
+        day = datetime(2026, 11, 21, 12)
+        self.ui.render(day)
+        thumbnail = self.ui.art_thumbnail
+        for rect, _, _ in self.ui.buttons:
+            self.assertGreaterEqual(rect.width, 48)
+            self.assertGreaterEqual(rect.height, 48)
+        self.ui.render(day)
+        self.assertIs(self.ui.art_thumbnail, thumbnail)
+        self.player.update(art=None, volume=0)
+        self.ui.render(day)
+        self.assertIsNone(self.ui.art_thumbnail)
+
+    def test_full_player_entry_return_and_metadata_do_not_control_audio(self):
+        day = datetime(2026, 11, 21, 12)
+        for source in ("radio", "spotify"):
+            self.player.update(source=source, title="Pierwszy utwór", artist="Wykonawca", station=0, volume=40)
+            self.ui.render(day)
+            with patch.object(self.player, "submit") as submit:
+                self.ui.touch((400, 220))
+                self.ui.render(day)
+                self.assertTrue(self.ui.full_player)
+                self.player.update(title="Nowy utwór", artist="Nowy wykonawca")
+                with patch.object(self.ui, "text", wraps=self.ui.text) as text:
+                    self.ui.render(day)
+                    labels = [call.args[0] for call in text.call_args_list]
+                    self.assertIn("Nowy utwór", labels)
+                    self.assertIn("Nowy wykonawca", labels)
+                self.ui.touch((700, 30))
+                self.ui.render(day)
+                self.assertFalse(self.ui.full_player)
+                submit.assert_not_called()
+            self.assertEqual(self.player.snapshot()["volume"], 40)
+            self.assertEqual(self.player.snapshot()["station"], 0)
+
+    def test_full_player_controls_night_wake_and_cover_proportions(self):
+        from PIL import Image
+        image = io.BytesIO()
+        Image.new("RGB", (384, 192), "green").save(image, format="PNG")
+        self.player.update(art=image.getvalue())
+        self.ui.full_player = True
+        day = datetime(2026, 11, 21, 12)
+        self.ui.render(day)
+        self.assertEqual(self.ui.art_full.get_size(), (320, 160))
+        self.assertEqual(self.ui.art_thumbnail.get_size(), (192, 96))
+        full = self.ui.art_full
+        self.ui.render(day)
+        self.assertIs(self.ui.art_full, full)
+        self.ui.touch((170, 430))
+        self.assertEqual(self.player.snapshot()["state"], "paused")
+        self.ui.render(day)
+        self.ui.touch((675, 430))
+        self.assertEqual(self.player.snapshot()["volume"], 55)
+        self.ui.render(datetime(2026, 11, 21, 23))
+        self.assertTrue(self.ui.night)
+        with patch.object(self.player, "submit") as submit:
+            self.ui.touch((170, 430))
+        submit.assert_not_called()
+        self.ui.render(datetime(2026, 11, 21, 23))
+        self.assertFalse(self.ui.night)
+        self.assertTrue(self.ui.full_player)
+        self.player.update(art=None, error="Błąd " * 100)
+        self.ui.render(day)
+        self.assertIsNone(self.ui.art_full)
+
+    def test_saver_timeout_metadata_and_waking_touch(self):
+        day = datetime(2026, 11, 21, 12)
+        with patch("kadius_clock.app.time.monotonic", return_value=100):
+            self.ui.render(day)
+        with patch("kadius_clock.app.time.monotonic", return_value=159):
+            self.ui.render(day)
+            self.assertFalse(self.ui.saver_active)
+        self.player.update(title="Nowy utwór")  # Metadata must not restart inactivity.
+        with patch("kadius_clock.app.time.monotonic", return_value=160):
+            self.ui.render(day)
+            self.assertTrue(self.ui.saver_active)
+            self.assertEqual(self.ui.buttons, [])
+            with patch.object(self.player, "submit") as submit:
+                self.ui.touch((170, 430))
+            submit.assert_not_called()
+            self.ui.render(day)
+            self.assertTrue(self.ui.full_player)
+            self.assertFalse(self.ui.saver_active)
+            self.ui.touch((170, 430))
+            self.assertEqual(self.player.snapshot()["state"], "paused")
+
+    def test_saver_playback_gates_and_disabled_mode(self):
+        day = datetime(2026, 11, 21, 12)
+        for change in ({"state": "paused"}, {"state": "stopped"}, {"source": "radio"},
+                       {"error": "Brak sieci"}, {"busy": True}):
+            self.player.update(source="spotify", state="playing", error="", busy=False)
+            self.ui.last_playback = None
+            with patch("kadius_clock.app.time.monotonic", return_value=100):
+                self.ui.render(day)
+            with patch("kadius_clock.app.time.monotonic", return_value=160):
+                self.ui.render(day)
+                self.assertTrue(self.ui.saver_active)
+                self.player.update(**change)
+                self.ui.render(day)
+                self.assertFalse(self.ui.saver_active, change)
+        self.player.update(state="playing", error="", busy=False)
+        self.ui.display_settings["saver_enabled"] = False
+        with patch("kadius_clock.app.time.monotonic", return_value=1000):
+            self.ui.render(day)
+        self.assertFalse(self.ui.saver_active)
+
+    def test_night_music_wake_window_pause_and_morning(self):
+        night = datetime(2026, 11, 21, 23)
+        with patch("kadius_clock.app.time.monotonic", return_value=100):
+            with patch.object(self.ui, "fullscreen", wraps=self.ui.fullscreen) as full:
+                self.ui.render(night)
+                full.assert_called_once()
+                self.assertTrue(full.call_args.kwargs["passive"])
+            self.ui.touch((170, 430))
+            self.ui.render(night)
+            self.assertFalse(self.ui.night)
+            self.assertTrue(self.ui.full_player)
+        with patch("kadius_clock.app.time.monotonic", return_value=129):
+            self.ui.render(night)
+            self.assertFalse(self.ui.night)
+        with patch("kadius_clock.app.time.monotonic", return_value=130):
+            self.ui.render(night)
+            self.assertTrue(self.ui.night)
+        self.player.update(state="paused")
+        with patch("kadius_clock.app.time.monotonic", return_value=131), \
+                patch.object(self.ui, "fullscreen") as full:
+            self.ui.render(night)
+            full.assert_not_called()
+        with patch("kadius_clock.app.time.monotonic", return_value=132):
+            self.ui.render(datetime(2026, 11, 22, 7))
+        self.assertFalse(self.ui.night)
+
+    def test_saver_settings_save_cancel_error_and_blocking_views(self):
+        day = datetime(2026, 11, 21, 12)
+        with tempfile.TemporaryDirectory() as folder:
+            self.ui.settings_path = Path(folder) / "display.json"
+            self.ui.render(day)
+            self.ui.touch((550, 30))
+            self.ui.render(day)
+            self.ui.touch((450, 220))  # Two minutes.
+            self.ui.render(day)
+            self.ui.touch((680, 365))
+            self.assertEqual(load_display_settings(self.ui.settings_path)["saver_seconds"], 120)
+            self.assertFalse(self.ui.settings_open)
+            self.ui.render(day)
+            self.ui.touch((550, 30))
+            self.ui.render(day)
+            self.ui.touch((670, 115))  # Disable, then cancel.
+            self.ui.render(day)
+            self.ui.touch((100, 365))
+            self.assertTrue(self.ui.display_settings["saver_enabled"])
+            self.ui.render(day)
+            self.ui.touch((550, 30))
+            self.ui.render(day)
+            with patch("kadius_clock.preferences.atomic_json", side_effect=PermissionError):
+                self.ui.touch((680, 365))
+            self.assertTrue(self.ui.settings_open)
+            self.assertTrue(self.ui.settings_error)
+            for settings, stations in ((True, False), (False, True)):
+                self.ui.settings_open, self.ui.station_list = settings, stations
+                with patch("kadius_clock.app.time.monotonic", return_value=1000):
+                    self.ui.render(day)
+                self.assertFalse(self.ui.saver_active)
 
 
 if __name__ == "__main__":

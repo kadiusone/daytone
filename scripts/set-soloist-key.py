@@ -20,7 +20,7 @@ def main():
     os.replace(file.name, path)
     subprocess.run(["systemctl", "reset-failed", "kadius-soloist", "kadius-pulse"], check=True)
     subprocess.run(["systemctl", "restart", "kadius-soloist"], check=True)
-    print("Klucz zapisany prywatnie. Wybierz KADIUS Music Clock w Spotify.")
+    print("Klucz zapisany prywatnie. Wybierz Daytone w Spotify.")
 
 
 if __name__ == "__main__":

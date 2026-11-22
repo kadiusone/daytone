@@ -1,5 +1,5 @@
 [Unit]
-Description=Private analog audio sink for KADIUS Soloist
+Description=Private analog audio sink for Daytone Soloist
 PartOf=kadius-soloist.service
 StopWhenUnneeded=yes
 After=sound.target

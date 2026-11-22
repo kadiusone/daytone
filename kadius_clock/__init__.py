@@ -1,1 +1,1 @@
-"""KADIUS Music Clock."""
+"""Daytone."""

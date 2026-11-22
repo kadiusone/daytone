@@ -9,7 +9,7 @@ from .core import atomic_json, read_json
 
 def fetch(url, *, method="GET", data=None, headers=None, limit=1024 * 1024):
     request = Request(url, data=data, method=method,
-                      headers={"User-Agent": "KADIUS-Music-Clock/1.0", **(headers or {})})
+                      headers={"User-Agent": "Daytone/1.0", **(headers or {})})
     with urlopen(request, timeout=6) as response:
         body = response.read(limit + 1)
         if len(body) > limit:

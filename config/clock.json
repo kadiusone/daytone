@@ -5,7 +5,7 @@
   "state_dir": "/var/lib/kadius",
   "spotify_events": "/run/raspotify/kadius-events.json",
   "spotify_client_id": "",
-  "spotify_device_name": "KADIUS Music Clock",
+  "spotify_device_name": "Daytone",
   "spotify_device_id": "",
   "weather": {"latitude": 50.8661, "longitude": 20.6286, "city": "Kielce", "interval": 900},
   "night": {"start": "22:00", "end": "07:00", "wake_seconds": 30},

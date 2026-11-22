@@ -1,20 +1,32 @@
-# KADIUS Music Clock
+# Daytone
 
-Dotykowy zegar muzyczny dla **Raspberry Pi 3B+ / 1 GB RAM / 800×480 / jack 3,5 mm / Spotify Premium**. Python + Pygame, Raspberry Pi OS Lite, MPD oraz Spotify Soloist (zalecany) lub Raspotify (backend pierwotny). Bez Chromium, X11, pulpitu ani serwera WWW. Interfejs w języku polskim.
+A touchscreen music clock for Raspberry Pi — internet radio, Spotify Connect, weather, and a quiet night display.
+
+Dotykowy zegar muzyczny dla **Raspberry Pi 3B+ / 1 GB RAM / 800×480 / jack 3,5 mm / Spotify Premium**. Python + Pygame, Raspberry Pi OS Lite, MPD oraz Spotify Soloist (zalecany) lub Raspotify (backend pierwotny). Bez Chromium, X11 ani pulpitu; opcjonalny osobny panel WWW w sieci domowej. Interfejs w języku polskim.
 
 **Na docelowym Pi potwierdzono obraz, dotyk, radio i Spotify przez Soloist, razem z okładką i sterowaniem.** Raspotify blokował znany `audio key error 0 1`; użytkownik zatwierdził migrację do oficjalnego Soloist. Oba backendy są w kodzie. Stan odbioru i ograniczenia: [docs/VERIFICATION.md](docs/VERIFICATION.md).
 
 ![Podgląd interfejsu](docs/preview.png)
 
+## Nazwa projektu i zgodność instalacji
+
+Projekt nosi teraz nazwę **Daytone**. Nowe instalacje używają nazwy odbiornika Spotify `Daytone`; można ją zmienić przez `spotify_device_name` w konfiguracji. Przy aktualizacji istniejący plik konfiguracji jest zachowywany, więc nazwa odbiornika pozostaje dotychczasowa do jej ręcznej zmiany. Dla Soloist po zmianie uruchom ponownie `kadius-soloist`; dla Raspotify zmień również `LIBRESPOT_NAME` w `/etc/raspotify/conf` i zrestartuj `raspotify`.
+
+Pakiet dystrybucyjny nazywa się `daytone`, a polecenia to `daytone`, `daytone-web`, `daytone-stations` i `daytone-spotify-auth`. Dotychczasowe polecenia pozostają dostępne dla zgodności. Moduł Python `kadius_clock`, usługi systemd, ścieżki `/etc/kadius`, `/opt/kadius`, `/var/lib/kadius` oraz zmienne `KADIUS_*` zachowują dotychczasowe nazwy. Repozytorium: [kadiusone/daytone](https://github.com/kadiusone/daytone). Adres lokalny pozostaje bez zmian dla zgodności z certyfikatem TLS; poniższe instrukcje nadal wskazują obecne ścieżki systemowe.
+
 ## Funkcje
 
 - Zegar i data w `Europe/Warsaw`, zmiana czasu przez `zoneinfo`; synchronizacja czasu przez system operacyjny.
 - Pogoda Kielce: temperatura, odczuwalna, wiatr, opis WMO; Open-Meteo co 15 minut, ostatnie poprawne dane na dysku, oznaczenie nieaktualności po 30 minutach. Brak klucza API.
-- Radio MPD: lista stacji z paginacją, poprzednia/następna, start/stop, głośność, metadane ICY przekazane przez MPD, opcjonalny obraz stacji z konfiguracji. Radio na żywo zatrzymuje i ponownie otwiera strumień zamiast pozorować pauzę z buforem.
+- Radio MPD: osobna lista otwierana przez „Wybierz stację”, cztery stacje na stronie, poprzednia/następna, start/stop, głośność, metadane ICY przekazane przez MPD, opcjonalny obraz stacji z konfiguracji. Radio na żywo zatrzymuje i ponownie otwiera strumień zamiast pozorować pauzę z buforem.
 - Spotify Connect przez Raspotify: wybór muzyki i pełne sterowanie w telefonie. Lokalne zdarzenia librespot dostarczają tytuł, artystę i okładkę, jeżeli dana wersja je emituje. Nie wymagają aplikacji deweloperskiej.
 - Oficjalny Soloist: lokalne sterowanie dotykowe, metadane i okładki przez własne API na loopback. Wymaga klucza Soloist i sparowania przez telefon; nie wymaga OAuth Web API.
-- Opcjonalny OAuth PKCE / Spotify Web API: pauza, wznowienie, następny, poprzedni, głośność i odczyt metadanych z ekranu. Bez `client_secret`. Polecenia zawsze wskazują urządzenie KADIUS, nigdy przypadkowy aktywny telefon.
+- Opcjonalny OAuth PKCE / Spotify Web API: pauza, wznowienie, następny, poprzedni, głośność i odczyt metadanych z ekranu. Bez `client_secret`. Polecenia zawsze wskazują urządzenie Daytone, nigdy przypadkowy aktywny telefon.
 - Tryb nocny 22:00–07:00: czarne tło i przygaszony zegar, dotyk budzi na 30 sekund bez uruchamiania przycisku pod palcem. Przycisk przełącza auto → noc włączona → wyłączona → auto. Opcjonalne fizyczne przyciemnianie podświetlenia.
+- Szczegóły pogody otwierane dotykiem: czas aktualizacji i źródło Open-Meteo. Nieaktualne dane mają ostrzeżenie na ekranie głównym. Radio ma jeden przycisk GRAJ/STOP; wskazówki połączenia Spotify pojawiają się przy braku sesji.
+- Wspólny panel radia i Spotify: okładka 192×192, tytuł do dwóch wierszy i wykonawca; po lewej zegar, data i skrócona pogoda. Przyciski transportu korzystają z ikon, obszary dotyku mają minimum 48×48 px.
+- Dotknięcie okładki lub ikony powiększenia otwiera pełny player: okładka do 320×320 z zachowaniem proporcji, większy tytuł, wykonawca, mały zegar i przycisk „Wróć”. Sterowanie działa w obu widokach, a zmiana widoku nie wysyła poleceń audio. Harmonogram nocy nadal ma pierwszeństwo; podczas grania dotyk odsłania pełny player ze sterowaniem.
+- Wygaszacz muzyczny po 60 s grania bez dotyku: duża okładka i tytuł bez kontrolek. Pierwszy dotyk tylko odsłania sterowanie. Przycisk „Ekran” pozwala wybrać 30 s / 1 / 2 / 5 min albo wyłączyć automat; ustawienia są zapisywane w `state_dir/display.json`. Pauza, STOP i błąd kończą automatyczny widok. Nocą muzyka ma przygaszony player, a bez odtwarzania wyświetlany jest zegar. Widoki pasywne odświeżają się 2 FPS.
 - Autostart systemd, restart po awarii, oddzielne wątki I/O, ograniczone kolejki i rozmiary pobieranych obrazów.
 
 ## Ważne granice Spotify
@@ -23,7 +35,7 @@ Opis ograniczeń Raspotify poniżej dotyczy backendu pierwotnego. Dla Soloist ob
 
 **Premium nie gwarantuje działania nieoficjalnego klienta.** Raspotify opiera się na librespot. Aktualny upstream opisuje problemy „Audio Key Error” po zmianach Spotify. Projekt nie obchodzi tych zabezpieczeń i nie daje gwarancji zgodności kolejnej wersji serwisu. Najpierw sprawdź sam Raspotify na swoim koncie. [Raspotify: wymagania i bieżące problemy](https://github.com/dtcooper/raspotify#regarding-audio-key-error-and-similar-messages).
 
-Spotify Connect jest odbiornikiem, nie lokalną biblioteką: nie ma tu wyszukiwania katalogu, przeglądania playlist ani pobierania offline. Pierwsze odtwarzanie wybierz w oficjalnej aplikacji Spotify → „Połącz z urządzeniem” → **KADIUS Music Clock**. Wymagane działające połączenie z Internetem, początkowo ta sama sieć LAN i brak izolacji klientów Wi-Fi; discovery korzysta z mDNS. Zwykłe zdarzenia Raspotify nie pozwalają sterować odtwarzaczem w drugą stronę. [Raspotify](https://github.com/dtcooper/raspotify), [zdarzenia librespot](https://github.com/librespot-org/librespot/wiki/Events).
+Spotify Connect jest odbiornikiem, nie lokalną biblioteką: nie ma tu wyszukiwania katalogu, przeglądania playlist ani pobierania offline. Pierwsze odtwarzanie wybierz w oficjalnej aplikacji Spotify → „Połącz z urządzeniem” → **Daytone**. Wymagane działające połączenie z Internetem, początkowo ta sama sieć LAN i brak izolacji klientów Wi-Fi; discovery korzysta z mDNS. Zwykłe zdarzenia Raspotify nie pozwalają sterować odtwarzaczem w drugą stronę. [Raspotify](https://github.com/dtcooper/raspotify), [zdarzenia librespot](https://github.com/librespot-org/librespot/wiki/Events).
 
 Dotykowe przyciski transportu i głośności Spotify pozostają nieaktywne bez OAuth. Lokalny **STOP** działa także bez OAuth: zatrzymuje usługę Raspotify, a tym samym usuwa odbiornik z discovery. Przycisk **SPOTIFY** uruchamia go ponownie; potem wybierz urządzenie w telefonie. Samo przełączenie zakładki nie rozpoczyna muzyki. Brak aktywnego kontekstu, ograniczone urządzenie, uprawnienia konta, limity Development Mode i odpowiedzi 403/404 mogą uniemożliwić Web API. Projekt pokazuje błąd, respektuje `Retry-After` dla 429 i zachowuje zegar. [Web API: urządzenia](https://developer.spotify.com/documentation/web-api/reference/get-a-users-available-devices), [limity](https://developer.spotify.com/documentation/web-api/concepts/rate-limits).
 
@@ -38,7 +50,7 @@ Instalator jest przeznaczony dla **dedykowanego Pi 3B+ z Raspberry Pi OS Lite Tr
 5. Sklonuj/skopiuj repozytorium na Pi i uruchom:
 
 ```bash
-cd kadius-music-clock
+cd daytone
 bash scripts/install.sh --dry-run
 sudo bash scripts/install.sh --soloist
 sudo reboot
@@ -121,7 +133,7 @@ Edytuj `/etc/kadius/clock.json`, następnie `sudo systemctl restart kadius-clock
 {"name": "Moja stacja", "url": "https://nadawca.example/live.mp3", "cover": "https://nadawca.example/logo.jpg"}
 ```
 
-Podawaj **bezpośredni strumień HTTP(S)** obsługiwany przez MPD, nie stronę WWW ani playlistę `.pls`/`.m3u`. MPD `add` nie rozwiązuje tu takich playlist. Dodaj poprawne URL polskich stacji według nadawców. Wspierane jest 1–100 stacji, cztery na stronie. ICY często daje tylko jeden tekst tytułu albo samą nazwę stacji; okładki utworów radiowych nie są zgadywane. Pole `cover` jest statycznym obrazem/logo stacji; brak danych daje neutralną grafikę. Obrazy pobierane są tylko po HTTPS, do 4 MB / 4 mln pikseli i skalowane do 192×192. W pamięci przechowywana jest tylko bieżąca miniatura.
+Podawaj **bezpośredni strumień HTTP(S)** obsługiwany przez MPD, nie stronę WWW ani playlistę `.pls`/`.m3u`. MPD `add` nie rozwiązuje tu takich playlist. Dodaj poprawne URL polskich stacji według nadawców. Wspierane jest 0–100 stacji, cztery na stronie. Po pierwszym uruchomieniu lista trafia do `state_dir/stations.json`; późniejsze zmiany sekcji `stations` w `clock.json` nie zastępują zapisanej listy. ICY często daje tylko jeden tekst tytułu albo samą nazwę stacji; okładki utworów radiowych nie są zgadywane. Pole `cover` jest statycznym obrazem/logo stacji; brak danych daje neutralną grafikę. Obrazy pobierane są tylko po HTTPS, do 4 MB / 4 mln pikseli i zmniejszane do maksymalnie 384×384 z zachowaniem proporcji. W pamięci pozostaje tylko bieżący obraz i jego warianty 192×192 oraz 320×320 do obu widoków.
 
 `night.start` / `night.end`: `HH:MM`; jednakowe godziny wyłączają harmonogram. `wake_seconds`: czas chwilowego wybudzenia. Bez `backlight.path` tryb nocny zmienia wyłącznie piksele — podświetlenie LCD nadal świeci. Jeśli panel udostępnia np. `/sys/class/backlight/rpi_backlight/brightness`:
 
@@ -133,6 +145,52 @@ sudo udevadm trigger --subsystem-match=backlight
 ```
 
 Wpisz znalezioną ścieżkę do `backlight.path`. Reguła pozwala grupie `video` zmieniać jasność; aplikacja odczytuje `max_brightness`, używa `day_percent` / `night_percent` i przy prawidłowym zamknięciu przywraca wartość początkową. Nie zapisuje do sysfs w demo. Jeśli panel nie ma sterownika podświetlenia, potrzebuje rozwiązania producenta. Niektóre ekrany mają minimalną skuteczną jasność wyższą niż 1.
+
+## Zarządzanie stacjami — pierwszy etap
+
+Lista ma stałe identyfikatory i numer rewizji. Zmiany zapisują się atomowo i pojawiają w odtwarzaczu po odczycie w tle (zwykle do około sekundy, dłużej przy trwającej operacji audio). Usunięcie grającej stacji lub edycja jej URL zatrzymuje radio; inna stacja nie rozpoczyna odtwarzania automatycznie. Zmiana nazwy/logo i usunięcie nieaktywnego wpisu nie przerywa strumienia. Pusta lista pozostawia dostęp do Spotify.
+
+W tym etapie dostępne są polecenia administracyjne. Formularze na telefon, logowanie i serwer WWW są zaplanowane jako następne zadanie; OTA będzie osobnym etapem. Na Pi uruchamiaj polecenia jako użytkownik danych aplikacji:
+
+```bash
+sudo -u kadius env PYTHONPATH=/opt/kadius python3 -m kadius_clock.stations list
+sudo -u kadius env PYTHONPATH=/opt/kadius python3 -m kadius_clock.stations add \
+  --name "Moje radio" --url "https://example.com/stream"
+sudo -u kadius env PYTHONPATH=/opt/kadius python3 -m kadius_clock.stations edit ID \
+  --name "Nowa nazwa"
+sudo -u kadius env PYTHONPATH=/opt/kadius python3 -m kadius_clock.stations delete ID --confirm ID
+```
+
+Zastąp `ID` identyfikatorem zwróconym przez `list`; pole `revision` pozwala chronić edycję przed konfliktem, np. dodając `--expected-revision 3` przed podkomendą. Adres w przykładzie jest demonstracyjny — podaj rzeczywisty strumień. `--cover` dodaje lub zmienia logo HTTPS, `edit ID --cover ""` usuwa logo.
+
+Operacje używają blokady pliku i weryfikują rewizję w tej samej sekcji co zapis. Poprzednia wersja trafia do `stations.json.previous`. Błędny plik nie jest automatycznie zastępowany domyślną listą; aplikacja zachowuje ostatni poprawny stan, a przy starcie może wyświetlić konfigurację początkową z ostrzeżeniem. Plik stacji ma uprawnienia 0600. Konfiguracja i klucze pozostają oddzielne.
+
+## Panel WWW w domowej sieci
+
+Panel działa jako osobna usługa `kadius-web`. Udostępnia stacje (dodawanie, edycja i potwierdzane usuwanie), ustawienia wygaszacza i nocy oraz stan odtwarzacza i usług. Restart panelu nie restartuje zegara ani audio. Aktualizacje OTA pozostają następnym etapem.
+
+Pierwsza instalacja na Pi:
+
+```bash
+sudo bash scripts/install-web.sh
+```
+
+Instalator doinstaluje systemowy `python3-aiohttp`, uruchomi testy przed podmianą kodu i poprosi o własne hasło panelu (minimum 12 znaków). Hasło wpisujesz lokalnie bez echa; zapisywany jest solony hash PBKDF2, nigdy jawne hasło. Nie wpisuj hasła do konfiguracji ani czatu. Przed zmianami powstaje kopia `/var/backups/kadius/web-<czas>-<pid>/`.
+
+Po instalacji otwórz adres HTTPS wyświetlony przez skrypt, np. `https://192.0.2.10:8443`. Telefon musi być w tej samej sieci. Serwer wiąże się z adresem LAN Pi, nie ustawia przekierowania portów. Jeśli działa mDNS, dostępny jest także `https://kadius-music-clock.local:8443`.
+
+Certyfikat HTTPS jest generowany lokalnie na rok, obejmuje IP Pi i nazwę lokalną. Przeglądarka może wymagać ręcznego zaakceptowania lub zaufania certyfikatowi; jego odcisk SHA-256 pokazuje instalator. Porównaj go z certyfikatem urządzenia. Zmiana IP wymaga ponownej konfiguracji adresu usługi i certyfikatu; nie wystawiaj panelu do Internetu.
+
+Ustawienia WWW i ekranu używają jednego `display.json` z rewizją. Konflikt edycji zachowuje poprzedni zapis i informuje o ponownym odczycie. Sesje trwają do 8 godzin i wygasają po restarcie panelu. Panel sprawdza Host/Origin, token CSRF i rozmiar żądań; logowanie ma limit prób. Status zawiera wyłącznie wybrane dane odtwarzacza, bez tokenów, konfiguracji Spotify i surowych logów.
+
+Zmiana hasła lokalnie:
+
+```bash
+sudo -u kadius env PYTHONPATH=/opt/kadius python3 -m kadius_clock.web --set-password
+sudo systemctl restart kadius-web
+```
+
+Wyłączenie samego panelu: `sudo systemctl disable --now kadius-web`. Ekran działa nadal. Pliki certyfikatu i hasha hasła w `/var/lib/kadius` są prywatne; nie dodawaj ich do repozytorium.
 
 ## Oficjalny Spotify Soloist — migracja i lokalne sterowanie
 

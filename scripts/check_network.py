@@ -15,7 +15,7 @@ def main():
     failures = 0
     for station in cfg["stations"]:
         try:
-            with urlopen(Request(station["url"], headers={"User-Agent": "KADIUS-Network-Check/1.0"}), timeout=8) as r:
+            with urlopen(Request(station["url"], headers={"User-Agent": "Daytone-Network-Check/1.0"}), timeout=8) as r:
                 content_type = r.headers.get("Content-Type", "")
                 body = r.read(2048)
                 if not body or not content_type.startswith("audio/"):

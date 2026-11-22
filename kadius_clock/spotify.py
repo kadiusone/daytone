@@ -78,7 +78,7 @@ class Spotify:
                 token["expires_at"] = 0
                 atomic_json(self.path, token)
             messages = {401: "OAuth wygasł; spróbuj ponownie", 403: "Brak uprawnień API / Premium",
-                        404: "Wybierz KADIUS w aplikacji Spotify"}
+                        404: "Wybierz Daytone w aplikacji Spotify"}
             raise SpotifyError(messages.get(exc.code, "Błąd Spotify API: " + str(exc.code))) from exc
 
     def device(self):
@@ -86,7 +86,7 @@ class Spotify:
         matches = [d for d in devices if (d.get("id") == self.device_id if self.device_id
                                           else d.get("name") == self.name)]
         if len(matches) != 1 or not matches[0].get("id") or matches[0].get("is_restricted"):
-            raise SpotifyError("Wybierz KADIUS w Spotify; sprawdź nazwę/ID urządzenia")
+            raise SpotifyError("Wybierz Daytone w Spotify; sprawdź nazwę/ID urządzenia")
         return matches[0]
 
     def control(self, action, volume=50):
@@ -126,7 +126,7 @@ def authorize():
                 self.send_error(400, "Invalid callback or state")
                 return
             result.update({"code": query.get("code", [""])[0], "error": query.get("error", [""])[0]})
-            body = b"KADIUS: you may close this window."
+            body = b"Daytone: you may close this window."
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

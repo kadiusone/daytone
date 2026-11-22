@@ -1,5 +1,5 @@
 [Unit]
-Description=Official Spotify Soloist for KADIUS Music Clock
+Description=Official Spotify Soloist for Daytone
 Requires=kadius-pulse.service
 After=kadius-pulse.service network-online.target
 Wants=network-online.target

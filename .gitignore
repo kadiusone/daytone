@@ -8,3 +8,5 @@ soloist.key
 config/local.json
 outputs/
 dist/
+
+.DS_Store

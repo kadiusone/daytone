@@ -1,4 +1,97 @@
-# Weryfikacja — 18 listopada 2026
+# Weryfikacja
+
+## Daytone — 22 listopada 2026
+
+Repozytorium przemianowano na `kadiusone/daytone`; pozostaje prywatne. Zmieniono branding ekranu, panelu WWW, komunikatów i domyślną nazwę Spotify. Wszystkie 77 testów przeszło lokalnie oraz na Pi (22,875 s). Render demo z nową nazwą sprawdzono wizualnie. Zachowano wewnętrzne nazwy usług, modułu Python i katalogów oraz adres HTTPS zgodny z istniejącym certyfikatem.
+
+Pakiet aktualizacji jest przygotowany na Pi w `/home/admin/daytone-update-20261122/`. Wdrożenie wymaga `sudo bash /home/admin/daytone-update-20261122/scripts/deploy-daytone.sh`. Skrypt sprawdza manifest plików, zachowuje prywatną kopię kodu i konfiguracji w `/var/backups/kadius/daytone-<czas>-<pid>/`, podmienia branding i ustawia `spotify_device_name` na `Daytone`. Restartuje aktywny Soloist, zegar i panel WWW; nie zmienia klucza Soloist, hasła panelu, stacji ani ustawień ekranu. Przy błędzie wdrożenia przywraca kopię. Nie uruchamiano ponownie pełnego instalatora ani nie zmieniano hostname/certyfikatu.
+
+Aktualizacja działającego Pi oczekuje na wykonanie powyższego polecenia przez właściciela, ponieważ SSH użytkownika `arek` wymaga hasła sudo. Testy pakietu nie są potwierdzeniem wdrożenia ani fizycznego działania panelu.
+
+## Panel WWW — 21 listopada 2026
+
+Panel wdrożony na Pi, uruchomiony przez HTTPS i gotowy do odbioru pierwszego logowania przez właściciela. 77 testów potwierdzone lokalnie oraz na Pi. Panel jest osobną usługą, bez roota. Obsługuje CRUD stacji, wspólne ustawienia wygaszacza/harmonogramu nocy oraz wybrane dane stanu i usług. OTA pozostaje osobnym etapem.
+
+- 77 testów przeszło lokalnie. Testy serwera otwierają tymczasowe połączenia wyłącznie na loopback. Obejmują autoryzację, Host/Origin, CSRF, sesję/wylogowanie, limit logowania, CRUD i potwierdzenie, konflikty rewizji, limity żądań, filtrowanie statusu, wymóg HTTPS, hash hasła, migrację starszych ustawień i otrzymywanie ustawień WWW przez UI bez nadpisania równoległej zmiany.
+- Przeglądarka na lokalnych danych testowych: udane logowanie, dodanie i edycja nowej stacji, anulowanie usunięcia z potwierdzenia, zapis czasu wygaszacza i wylogowanie. Oceniono widoki 390×844 oraz 1280×900. [Stacje na komputerze](ui-review-2026-11-21/web/stations-desktop.jpg), [ustawienia na telefonie](ui-review-2026-11-21/web/settings-mobile.jpg), [potwierdzenie usunięcia](ui-review-2026-11-21/web/delete-mobile.jpg), [logowanie](ui-review-2026-11-21/web/login-desktop.jpg). Testowa piąta stacja nie trafiła na Pi.
+- HTTPS ma lokalny certyfikat z SAN IP/nazwy urządzenia. Hasło ustawiane przez getpass na Pi, solony PBKDF2-SHA256 600000 iteracji. Sesja produkcyjna używa Secure/HttpOnly/SameSite=Strict i tokenu CSRF. Panel nie udostępnia API MPD/Soloist ani kluczy. Tryb deweloperski HTTP jest ograniczony do 127.0.0.1.
+- Instalator `scripts/install-web.sh` instaluje systemową bibliotekę, uruchamia wszystkie testy na Pi przed podmianą kodu, tworzy certyfikat, prosi lokalnie o hasło, zachowuje kopię i uruchamia jednostkę `kadius-web`. Wiąże usługę z adresem LAN Pi; jednostka ma NoNewPrivileges, PrivateDevices i ograniczenia zapisu. Nie skonfigurowano publicznego dostępu ani przekierowania portów.
+- Pozostaje zakończenie instalacji na Pi, HTTPS z LAN, odbiór pierwszego logowania i operacji na fizycznym urządzeniu. Nie deklarowano fizycznego kliknięcia panelu przez użytkownika ani ciągłości audio podczas restartu panelu przed tą próbą.
+- Pierwsza próba instalacji: systemowa biblioteka zainstalowana, 77 testów na Pi przeszło w 22,978 s. Konfiguracja hasła zatrzymała się na ModuleNotFoundError, ponieważ `/home/admin` ma tryb 0700 i użytkownik `kadius` nie mógł czytać pakietu z tego katalogu. Kod działającego zegara nie został podmieniony; usługa pozostała active/running, panel nie został jeszcze utworzony.
+- Poprawiono `install-web.sh`: minimalny pakiet do konfiguracji hasła jest kopiowany do losowego, kontrolowanego przez roota katalogu `/var/tmp/kadius-web-setup.*` z dostępem do odczytu dla użytkownika usługi; bieżący katalog również zostaje tam przełączony. Katalog jest usuwany po zakończeniu lub przerwaniu. Nie zmieniano uprawnień `/home/admin`. Tryb `--check-setup` potwierdził na Pi udany import modułu jako `kadius`, bez ustawiania hasła i bez restartu.
+- Użytkownik zgłosił później EOF z niedomkniętym cudzysłowem. Aktualna kopia przechodzi `bash -n` lokalnie i na Pi; tego błędu nie odtworzono. Aby wykluczyć zmianę czytanego pliku podczas publikacji, zapisano osobną kopię przez plik `.new` i atomowe `mv`: `/home/admin/kadius-web-20261121/scripts/install-web-verified-20261121.sh`, SHA-256 `6701e0bd68b3492811b5389068b850ee003a5e1b06c544369fea71c5b8158d27`.
+- Kontrolne pełne wykonanie tej kopii przez SSH z TTY: 77 testów przeszło w 22,591 s; import jako `kadius` udany, następnie pojawiło się `Nowe hasło panelu (minimum 12 znaków):`. Przerwano bez wpisania hasła. Właściciel musi dokończyć ten krok lokalnie; dostępności panelu nadal nie zadeklarowano.
+
+### Aktualny stan po zakończeniu instalacji
+
+Użytkownik zakończył ustawienie hasła i instalację zweryfikowaną kopią. `kadius-clock` i `kadius-web`: active/running, Result=success, NRestarts=0. Panel nasłuchuje wyłącznie na `192.0.2.10:8443`.
+
+Z komputera w LAN potwierdzono `https://192.0.2.10:8443/` oraz zasoby JS/CSS (200), API stacji/ustawień/statusu bez logowania (401), obcy Host (403). Certyfikat pobrano przez wcześniej zweryfikowane SSH i użyto jako zaufanego certyfikatu w walidacji TLS, z kontrolą nazwy hosta; nie wyłączano sprawdzania TLS. Odcisk SHA-256: `02:00:00:00:00:00:02:00:00:00:00:00:02:00:00:00:00:00:02:00:00:00:00:00:02:00:00:00:00:00:94:75`, ważność do 21.11.2027.
+
+Krótka próbka ps: zegar 49236 KiB RSS / 32,5% CPU, panel 28408 KiB RSS / 2,0% CPU; bez deklaracji wartości szczytowych. Restart samego `kadius-web` zachował PID procesu zegara; HTTPS sprawdzono także po restarcie. Zachowane 4 stacje, ustawienia poprawnie odczytane, status odtwarzacza świeży. Hash hasła i klucz TLS mają 0600 i właściciela kadius; ich zawartości nie odczytywano. Hasła właściciela nie używano do testów, więc pierwsze produkcyjne logowanie i operacje WWW pozostają do odbioru użytkownika.
+
+Wdrożone SHA-256: app.py `fc8e5ff13983f0cf202965f7fe2259459efececff594a761cd8eafde6af7f6e8`, player.py `bd21660e95063d7d3de31e43b6a19b43a5139770ebe379227b640071e5387054`, preferences.py `c4eb7761090980ff1a2efad0e2efd0a0a46afb86f1a6bc8f68e5ebdb05539d72`, web.py `be3272bced750d5cb13991f87bed34078882f4ed11585b3c38bac1e5b2555e83`.
+
+Kopia kodu: `/var/backups/kadius/web-20261121T194757-3684/kadius_clock/`. Wyłączenie panelu: `sudo systemctl disable --now kadius-web`; zegar pozostaje aktywny. Cofnięcie kodu: `sudo cp -a /var/backups/kadius/web-20261121T194757-3684/kadius_clock/. /opt/kadius/kadius_clock/`, następnie `sudo systemctl restart kadius-clock`. Zachować dane stacji, ustawień, hasło i certyfikat prywatnie. Wcześniejsze zapisy oczekiwania na instalację w tym rozdziale są historią naprawy instalatora.
+
+## Trwała lista stacji — 21 listopada 2026
+
+Pierwszy etap zaakceptowanego rozszerzenia lista stacji → panel WWW → OTA jest wdrożony. Warstwa danych i CLI obsługują dodawanie, edycję i potwierdzane usuwanie. Ekran wybiera stacje po stałych ID; zapis i ponowny odczyt odbywają się poza rysowaniem. Panel WWW i OTA pozostają osobnymi zadaniami.
+
+- 69 testów przeszło lokalnie i na Pi. Scenariusze obejmują migrację, trwałe puste dane, CLI i potwierdzenie usunięcia, walidację/limit 100, konflikt rewizji, osiem równoległych zapisów, błąd zapisu, uszkodzony plik, zachowanie wybranej stacji po zmianie indeksu, kolejkę starych ID, usuwanie aktywnej stacji, edycję jej URL, nieudane zatrzymanie i odczyt w pętli roboczej. Próby audio używają atrap; nie usuwano realnej aktywnej stacji użytkownika.
+- Migracja na działającym Pi potwierdzona: 4 stacje, rewizja 1, unikalne ID, pełna zgodność nazw/adresów/logo z dotychczasową konfiguracją i uprawnienia 0600. Konfiguracja `/etc/kadius/clock.json` pozostaje źródłem początkowym, a aktywna lista to `/var/lib/kadius/stations.json`.
+- Wdrożono `app.py`, `core.py`, `player.py` i nowy `stations.py`; SHA-256 zweryfikowane zgodnie z `/home/admin/kadius-stations-20261121/SHA256SUMS`. Usługa active/running, Result=success, NRestarts=0. Bez nowych zależności i bez uruchamiania serwera sieciowego.
+- [Podglądy stacji na czcionce Pi](ui-review-2026-11-21/stations/index.html): lista poprawna, pusta lista, brak stacji w radiu i błąd odczytu. Wizualnie sprawdzono puste stany. Dynamiczny odczyt i bezpieczeństwo audio sprawdzono w testach na kopii danych; nie wykonywano próbnego usuwania wpisów z produkcyjnej listy.
+- Kopia trzech poprzednich plików i konfiguracji: `/var/backups/kadius/stations-20261121/`. Cofnięcie: `sudo cp -p /var/backups/kadius/stations-20261121/app.py /var/backups/kadius/stations-20261121/core.py /var/backups/kadius/stations-20261121/player.py /opt/kadius/kadius_clock/`, następnie `sudo systemctl restart kadius-clock`. Nowy moduł może pozostać nieużywany. Zachować `stations.json` do odzyskania; starszy kod czyta pierwotną listę z `clock.json` i nie pokazuje późniejszych zmian z nowego pliku.
+
+## Automatyczny wygaszacz muzyczny — 21 listopada 2026
+
+Wdrożono na Pi 21.11.2026 o 19:57 CET po wykonaniu skryptu sudo przez użytkownika. Hashe obu plików zgodne; usługa active/running, Result=success, NRestarts=0, inicjalizacja fbdev 800×480. Domyślnie po 60 s bez dotyku, tylko przy `state=playing`, wyświetlany jest player bez kontrolek. Pierwszy dotyk odsłania pełny player i nie wysyła komendy audio. Zmiana utworu nie zeruje czasu; pauza, STOP, zmiana źródła, błąd lub przełączanie źródła kończą automat. Lista stacji i ustawienia blokują wygaszacz.
+
+- Przycisk „Ekran” otwiera ustawienia: włącz/wyłącz oraz 30 s / 1 / 2 / 5 min. Zapis atomowy w `/var/lib/kadius/display.json`, bez zmian `/etc/kadius/clock.json`; Anuluj zachowuje poprzednie ustawienia, błąd zapisu pozostawia formularz otwarty. Demo nie zapisuje ustawień.
+- Harmonogram i ręczny wybór nocy zachowują pierwszeństwo jasności. Podczas grania noc pokazuje player na czarnym tle z przyciemnieniem obrazu; bez grania przygaszony zegar. Dotyk wybudza na istniejące 30 s, po czym wraca noc. Fizyczne podświetlenie zależy od skonfigurowanego sterownika i pozostaje niezweryfikowane.
+- 58 testów przeszło lokalnie i na Pi. Dodano granicę 59/60 s, brak komendy przy wybudzeniu, aktualizację metadanych, bramki grania/źródła/błędu, wyłączony automat, 30-sekundowe wybudzenie nocne, powrót zegara po pauzie, poranek oraz zapis/anulowanie/błąd i odczyt ustawień po ponownym wczytaniu. Pozostaje odbiór prawdziwej bezczynności i dotyku na działającym panelu.
+- [Galeria 12 stanów z czcionką Pi](ui-review-2026-11-21/saver/index.html). Sprawdzono wygląd ustawień, dziennego wygaszacza i przygaszonego playera nocnego. Renderowanie demo nie sterowało audio ani podświetleniem.
+- Wykonany skrypt: `sudo sh /home/admin/kadius-saver-20261121/install-ui.sh`. Weryfikuje stare i nowe hashe, zapisuje kopię `app.py` i `core.py` w `/var/backups/kadius/ui-saver-20261121/` i restartuje wyłącznie `kadius-clock`. Przy błędzie startu przywraca kopię. Nowe hashe: app.py `5f73b85ebee6f965dcb69ce8dd3872eb2c1097639a82a9792615c88dc6882b5c`, core.py `6a9b8134086929f1d64882d23a72e959f20ce902a38ba119a8d04842efa4b7ca`.
+
+- [Bieżący obraz po wdrożeniu](ui-review-2026-11-21/saver/live-panel.png) potwierdza przycisk „Ekran” i zachowanie panelu przy pauzie Spotify. Rzeczywisty cykl 60 s odtwarzania bez dotyku nie został zaobserwowany; pokrywa go test z kontrolowanym zegarem. Nie uruchamiano muzyki w celu tej kontroli.
+- Cofnięcie na Pi: `sudo cp -p /var/backups/kadius/ui-saver-20261121/app.py /var/backups/kadius/ui-saver-20261121/core.py /opt/kadius/kadius_clock/`, następnie `sudo systemctl restart kadius-clock`. Pozostawienie pliku ustawień jest bezpieczne — poprzednia wersja go nie używa.
+
+## Pełnoekranowy player — 21 listopada 2026
+
+Wdrożono na Pi. Wejście dotknięciem okładki lub ikony powiększenia; powrót przez „Wróć”. Pełny widok pokazuje okładkę 320×320, tytuł do trzech wierszy, wykonawcę, zegar i wspólny pasek sterowania. Błędy mają osobny obszar obok okładki. Noc nadal pokazuje przygaszony zegar; wybudzenie przywraca pełny player bez uruchomienia przycisku pod palcem. Automatyczny wygaszacz pozostaje kolejnym zadaniem.
+
+- 53 testy przeszły lokalnie i na Pi. Nowe scenariusze sprawdzają wejście/powrót bez komend audio, aktualizację metadanych w pełnym widoku, sterowanie, noc/wybudzenie oraz zachowanie proporcji grafiki w obu rozmiarach. Test workerów potwierdza ograniczenie prostokątnego obrazu do 384×192.
+- Pobierany obraz jest ograniczony do 384×384 bez kadrowania; limit 4 MB i 4 mln pikseli pozostaje. UI przechowuje dwa przeskalowane warianty tylko bieżącej okładki i nie skaluje ich w każdej klatce. Bez nowych zależności i zmian w komendach audio.
+- [Galeria 13 stanów na docelowej czcionce Pi](ui-review-2026-11-21/full-player/index.html). Oceniono pełny widok Spotify, długi polski tytuł, błąd oraz wejście z ekranu głównego. [Bieżący framebuffer po wdrożeniu](ui-review-2026-11-21/full-player/live-panel.png) pokazuje nową ikonę powiększenia i rzeczywistą okładkę Spotify. Fizyczne wejście/powrót wymaga odbioru użytkownika.
+- Hash `app.py`: `3df15e571c4e19441b9d99748021cad4aea0c5a7e22e5534ce5b1945909a71b4`; `player.py`: `39581d7e6bea5d99b6c7141f680a3bee13d65aa5e26e99a37719c95f71e2e0fe`. Potwierdzone active/running, Result=success, NRestarts=0. Odczyt MemoryCurrent nie jest dostępny na tym systemie; brak nowego pomiaru szczytowego RAM/CPU.
+- Kopia poprzednich dwóch plików: `/var/backups/kadius/ui-full-player-20261121/`. Cofnięcie na Pi: `sudo cp -p /var/backups/kadius/ui-full-player-20261121/app.py /var/backups/kadius/ui-full-player-20261121/player.py /opt/kadius/kadius_clock/`, następnie `sudo systemctl restart kadius-clock`. Nie zmieniano konfiguracji, kluczy ani jednostek systemd.
+- Użytkownik zaakceptował wygląd pierwszych dwóch zadań i polecił wdrożyć kolejne. Ich odbiór wizualny jest zakończony; próba 24 h i fizyczne podświetlenie pozostają ogólnymi ograniczeniami projektu.
+
+## Galeria i przygotowanie wdrożenia — 21 listopada 2026
+
+- 50 testów przeszło także na Raspberry Pi, na kopii nowej wersji w `/home/admin/kadius-ui-update-20261121`. Testy i renderowanie działały w SDL dummy, bez zmiany obrazu panelu i bez poleceń audio.
+- [Galeria 23 stanów](ui-review-2026-11-21/pi-states/index.html) zawiera PNG 800×480 wygenerowane na Pi z docelową czcionką DejaVu. Utwory, pogoda i oznaczona okładka są demonstracyjne. Obejmuje odtwarzanie/pauzę/STOP, brak sesji/okładki, telefon, długie nazwy, radio/ICY, strony stacji, pogodę, błędy, przełączanie, 0/100% głośności, noc i wybudzenie. [ZIP wszystkich zrzutów](ui-review-2026-11-21/KADIUS-23-stany-Pi-20261121.zip).
+- Plik interfejsu na Pi przed wdrożeniem odpowiada lokalnemu HEAD: SHA-256 `e27fb6f440e165769981651b6f272952f1367a55cd7c7faeb794ed948b54324b`. Nowy plik: `50f0a58ac131faf8a6d520888bdb1e2f8745b13d2469775fb6aa9ff242a2caea`.
+- Wdrożenie wykonane przez użytkownika o 19:23 CET i potwierdzone przez SSH: hash nowej wersji zgodny, `ActiveState=active`, `SubState=running`, `Result=success`, `NRestarts=0`; log potwierdził fbdev 800×480. Konto SSH `arek` wymagało hasła sudo. Użyty skrypt na Pi: `sudo sh /home/admin/kadius-ui-update-20261121/install-ui.sh`. Sprawdza poprzedni hash, zachowuje kopię w `/var/backups/kadius/ui-20261121/app.py`, podmienia wyłącznie `app.py` i restartuje `kadius-clock`. Nie zmienia konfiguracji, kluczy ani usług Spotify/MPD. Przy błędzie startu przywraca kopię. Odczytano rzeczywisty framebuffer RGB565 800×480, stride 1600: [obraz panelu](ui-review-2026-11-21/live-panel.png) pokazuje nowy układ z rzeczywistą okładką i tytułem Spotify. To potwierdza obraz w framebufferze; ocena fizycznego panelu, dotyku i dłuższej stabilności pozostaje po stronie użytkownika.
+
+## Czytelniejszy układ — 21 listopada 2026
+
+Drugie zadanie gotowe lokalnie do odbioru, bez wdrożenia na Pi. Wspólny panel obu źródeł ma okładkę 192×192, tytuł do dwóch wierszy i wykonawcę. Pogoda na głównym ekranie pokazuje temperaturę i opis; odczuwalna oraz wiatr są w szczegółach. Radio ma osobną paginowaną listę z powrotem bez zmiany strumienia. Nazwy stacji skracane są według szerokości tekstu, przyciski transportu mają rysowane ikony, a wszystkie cele dotykowe minimum 48×48 px. Przeskalowany obraz jest ponownie używany między klatkami.
+
+- 50 testów unittest przeszło lokalnie. Trzy nowe scenariusze obejmują listę z piątą stacją, strony i wybór/powrót, długi polski tytuł oraz obszary dotyku i unieważnienie obrazu po zmianie okładki.
+- Podglądy demo: [ui-review-2026-11-21/step-2](ui-review-2026-11-21/step-2/). Wizualnie sprawdzono Spotify, radio, listę stacji, długi tytuł, szczegóły pogody, stare dane i błąd; dodatkowo wygenerowano brak pogody/sesji i noc.
+- `git diff --check` bez błędów. Brak zmian w backendach audio, częstotliwości odświeżania i zależnościach. Odbiór na Pi, font DejaVu oraz pomiar obciążenia sprzętu pozostają do wykonania. Dodawanie/usuwanie stacji i pełny player pozostają w kolejnych zadaniach.
+
+## Uproszczenie interfejsu — 21 listopada 2026
+
+Zmiana gotowa lokalnie do odbioru, bez wdrożenia na Pi. Usunięto stałe instrukcje Spotify podczas grania, MUSIC CLOCK, VOL i drugi STOP radia. Instrukcja połączenia pozostaje w stanie bez sesji; zatrzymanie odbiornika wskazuje ponowne użycie przycisku SPOTIFY. Czas aktualizacji i atrybucję pogody otwiera przycisk szczegółów; stare dane są nadal oznaczane na ekranie głównym.
+
+- 47 testów unittest przeszło lokalnie, w tym trzy nowe scenariusze UI: szczegóły/powrót bez komend audio, pojedynczy transport radia i zachowany STOP Spotify, instrukcje bez sesji oraz ostrzeżenie o starych danych.
+- Wygenerowano rendery demo 800×480: Spotify, pauza, brak sesji, STOP, radio, szczegóły pogody, stare dane, brak pogody, błąd i noc. Podglądy w [ui-review-2026-11-21/step-1](ui-review-2026-11-21/step-1/); wizualnie sprawdzono Spotify, brak sesji, radio, szczegóły, stare dane, błąd i noc.
+- `git diff --check` bez błędów. Logika MPD/Soloist i konfiguracja usług bez zmian. Font zastępczy macOS różni się od DejaVu na Pi; czytelność na panelu i fizyczny dotyk pozostają do odbioru.
+
+## Stan historyczny — 18 listopada 2026
 
 ## Testy automatyczne
 

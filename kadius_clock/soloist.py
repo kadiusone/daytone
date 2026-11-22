@@ -33,7 +33,7 @@ class Soloist:
         result = subprocess.run([BIN, "ctl", "--ws", "127.0.0.1:9090", *args],
                                 capture_output=True, text=True, timeout=4)
         if result.returncode:
-            raise SpotifyError("Soloist: wybierz KADIUS w Spotify / sprawdź klucz i usługę")
+            raise SpotifyError("Soloist: wybierz Daytone w Spotify / sprawdź klucz i usługę")
         if len(result.stdout) > 1024 * 1024:
             raise SpotifyError("Zbyt duża odpowiedź Soloist")
         return result.stdout

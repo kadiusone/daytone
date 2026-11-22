@@ -1,5 +1,5 @@
 [Unit]
-Description=KADIUS Music Clock touchscreen
+Description=Daytone touchscreen
 After=systemd-user-sessions.service sound.target mpd.service
 Wants=mpd.service network-online.target
 After=network-online.target

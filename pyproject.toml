@@ -3,15 +3,24 @@ requires = ["setuptools>=65"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kadius-music-clock"
-version = "1.0.0"
-description = "Touch music clock for Raspberry Pi OS Lite, MPD and Raspotify"
+name = "daytone"
+version = "1.1.0"
+description = "Touchscreen music clock for Raspberry Pi with internet radio, Spotify Connect and weather"
 requires-python = ">=3.9"
-dependencies = ["pygame>=2.1,<3", "Pillow>=9,<13"]
+dependencies = ["pygame>=2.1,<3", "Pillow>=9,<13", "aiohttp>=3.11,<4"]
 
 [project.scripts]
+daytone = "kadius_clock.app:main"
+daytone-spotify-auth = "kadius_clock.spotify:authorize"
+daytone-stations = "kadius_clock.stations:main"
+daytone-web = "kadius_clock.web:main"
 kadius-clock = "kadius_clock.app:main"
 kadius-spotify-auth = "kadius_clock.spotify:authorize"
+kadius-stations = "kadius_clock.stations:main"
+kadius-web = "kadius_clock.web:main"
 
 [tool.setuptools.packages.find]
 include = ["kadius_clock*"]
+
+[tool.setuptools.package-data]
+kadius_clock = ["web_assets/*"]
