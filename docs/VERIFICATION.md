@@ -263,3 +263,8 @@ Obejrzano lokalne renderingi Spotify/radio/noc oraz obraz rzeczywistego UI zapis
 Owner confirmed correct operation after the latest changes. Wi-Fi power saving was disabled on the active NetworkManager profile and immediately on wlan0 using native commands; SSH verified `Power save: off`, profile `disable`, link connected, and `throttled=0x0`. This system setting lives on the Pi, not in Git.
 
 Repository checks before push: 168 Python unittest tests passed; station reorder Node regression suite passed; Wi-Fi helper fixture: 88 passed, 0 failed, 4 root-only scenarios skipped. The helper itself was not used to change the Pi and its root-only apply/rollback scenarios remain unverified. Local application follow-up changes are included in this repository update; this push does not perform a new Pi deployment.
+
+
+## 2026-11-26 — deployment 1.6.2
+
+Signed OTA update succeeded: `1.6.2-e8104f88a399566c`, previous `1.6.1-c1797c897727dee6`. Screen and web services active; app/player/JS hashes match source. Stations, settings and active station ID preserved. Wi-Fi connected, power saving off. See [release verification](ui-review-2026-11-26/reorder/RELEASE.md). Physical interaction remains for owner review.
