@@ -117,16 +117,23 @@ class Backlight:
         self.original = None
         self.previous = None
 
-    def set_night(self, night):
-        if not self.cfg["path"] or self.previous == night:
-            return
+    def set_night(self, night, percent=None):
+        if not self.cfg["path"]:
+            return False
+        if percent is None:
+            percent = self.cfg["night_percent" if night else "day_percent"]
+        if type(percent) is not int or not 0 <= percent <= 100:
+            raise ValueError('Brightness must be an integer from 0 to 100')
+        target = (night, percent)
+        if self.previous == target:
+            return True
         path = Path(self.cfg["path"])
         if self.original is None:
             self.original = path.read_text().strip()
         maximum = int((path.parent / "max_brightness").read_text())
-        percent = self.cfg["night_percent" if night else "day_percent"]
-        path.write_text(str(max(1, round(maximum * percent / 100))))
-        self.previous = night
+        path.write_text(str(0 if percent == 0 else max(1, round(maximum * percent / 100))))
+        self.previous = target
+        return True
 
     def restore(self):
         if self.original is not None:

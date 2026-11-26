@@ -1,0 +1,27 @@
+[Unit]
+Description=Daytone signed application updates
+Requires=daytone-ota-recover.service
+After=daytone-ota-recover.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/daytone-ota/ota.py serve
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=daytone-ota
+RuntimeDirectoryMode=0755
+UMask=0022
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/daytone /run/daytone-ota
+NoNewPrivileges=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=192M
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target

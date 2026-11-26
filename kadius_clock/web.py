@@ -1,8 +1,7 @@
-"""Authenticated LAN administration; separate from Pygame and audio services."""
+"""LAN administration with optional password; separate from Pygame and audio."""
 import argparse
 import asyncio
 import getpass
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -14,28 +13,14 @@ from pathlib import Path
 
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
-from .preferences import Preferences, PreferencesConflict
+from .preferences import DISPLAY_FILE, Preferences, PreferencesConflict
 from .stations import StationStore, StationConflict
+from . import ota_client
+from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.1.0'
+VERSION = '1.6.1'
 COOKIE = '__Host-kadius'
-ITERATIONS = 600_000
 ASSETS = Path(__file__).with_name('web_assets')
-
-
-def password_record(password):
-    if not isinstance(password, str) or not 12 <= len(password) <= 128:
-        raise ValueError('Hasło musi mieć od 12 do 128 znaków')
-    salt = secrets.token_bytes(16)
-    return dict(salt=salt.hex(), iterations=ITERATIONS,
-                digest=hashlib.pbkdf2_hmac('sha256', password.encode(), salt, ITERATIONS).hex())
-
-
-def verify_password(password, record):
-    if not isinstance(password, str) or not 12 <= len(password) <= 128:
-        return False
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(record['salt']), record['iterations'])
-    return hmac.compare_digest(digest.hex(), record['digest'])
 
 
 def service_states():
@@ -51,18 +36,15 @@ def service_states():
 
 def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     state_dir = Path(cfg['state_dir'])
-    auth = auth_record or read_json(state_dir / 'web-auth.json')
-    if (not isinstance(auth, dict) or set(auth) != {'salt', 'iterations', 'digest'}
-            or auth.get('iterations') != ITERATIONS or len(auth.get('salt', '')) != 32
-            or len(auth.get('digest', '')) != 64):
-        raise ValueError('Najpierw ustaw hasło lokalnie: python3 -m kadius_clock.web --set-password')
-    bytes.fromhex(auth['salt']); bytes.fromhex(auth['digest'])
+    access = AccessStore(state_dir, auth_record)
+    access.read()  # Invalid/missing policy must never silently open the panel.
     hosts = {host.lower() for host in allowed_hosts}
-    cookie_name = COOKIE if secure else 'kadius-dev'
+    cookie_name = COOKIE if secure else 'daytone-session'
     sessions, attempts = {}, {}
     login_gate = asyncio.Semaphore(2)
+    upload_gate = asyncio.Semaphore(1)
     stations = StationStore(state_dir / 'stations.json', cfg['stations'])
-    preferences = Preferences(state_dir / 'display.json', cfg)
+    preferences = Preferences(state_dir / DISPLAY_FILE, cfg, legacy_path=state_dir / 'display.json')
 
     @web.middleware
     async def protection(request, handler):
@@ -75,14 +57,25 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             if request.method not in ('GET', 'HEAD'):
                 if request.headers.get('Origin') != f'{request.scheme}://{request.host}':
                     raise web.HTTPForbidden(text='Niedozwolone źródło żądania')
-                if request.content_type != 'application/json':
+                expected_type = ('application/octet-stream' if request.path == '/api/ota/install'
+                                 and request.method == 'POST' else 'application/json')
+                if request.content_type != expected_type:
                     raise web.HTTPUnsupportedMediaType()
             now = time.monotonic()
             for token in list(sessions):
                 if sessions[token]['expires'] <= now:
                     del sessions[token]
+            policy = access.read()
+            request['policy'] = policy
             session = sessions.get(request.cookies.get(cookie_name, ''))
+            if session and (session['revision'] != policy['revision']
+                            or (policy['password_required'] and not session['authenticated'])):
+                session = None
             if request.path.startswith('/api/') and request.path != '/api/login':
+                if request.path == '/api/session' and request.method == 'GET' and not policy['password_required']:
+                    request['session'] = session
+                    response = await handler(request)
+                    return decorate(response)
                 if not session:
                     raise web.HTTPUnauthorized(text='Zaloguj się ponownie')
                 if request.method not in ('GET', 'HEAD') and not hmac.compare_digest(
@@ -90,7 +83,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     raise web.HTTPForbidden(text='Nieprawidłowe potwierdzenie sesji')
                 request['session'] = session
             response = await handler(request)
-        except (StationConflict, PreferencesConflict) as exc:
+        except (StationConflict, PreferencesConflict, AccessConflict) as exc:
             response = web.json_response({'error': str(exc)}, status=409)
         except web.HTTPException as exc:
             response = web.json_response({'error': exc.text if exc.status < 500 else 'Błąd usługi'}, status=exc.status)
@@ -98,6 +91,9 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             response = web.json_response({'error': 'Sprawdź pola formularza i odczytaj aktualne dane.'}, status=400)
         except OSError:
             response = web.json_response({'error': 'Nie zapisano danych. Sprawdź dostępność urządzenia.'}, status=503)
+        return decorate(response)
+
+    def decorate(response):
         response.headers.update({'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                                  'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
                                  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -109,7 +105,8 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     async def asset(request):
         name = {'/': 'index.html', '/app.js': 'app.js', '/app.css': 'app.css'}[request.path]
         content_type = {'index.html': 'text/html', 'app.js': 'application/javascript', 'app.css': 'text/css'}[name]
-        return web.Response(body=(ASSETS / name).read_bytes(), content_type=content_type, charset='utf-8')
+        return web.Response(body=(ASSETS / name).read_bytes(), content_type=content_type, charset='utf-8',
+                            headers={'X-Daytone-Release': ota_client.release_id()})
 
     async def body(request):
         data = await request.json()
@@ -118,6 +115,9 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         return data
 
     async def login(request):
+        policy = request['policy']
+        if not policy['password_required']:
+            return new_session(policy, authenticated=False)
         now = time.monotonic()
         for peer in list(attempts):
             if attempts[peer][0] < now - 600:
@@ -129,20 +129,40 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         attempts[peer] = (window, count + 1)
         data = await body(request)
         async with login_gate:
-            valid = await asyncio.to_thread(verify_password, data.get('password'), auth)
+            valid = await asyncio.to_thread(verify_password, data.get('password'), policy['password'])
         if not valid:
             raise web.HTTPUnauthorized(text='Nieprawidłowe hasło')
         attempts.pop(peer, None)
+        if access.read()['revision'] != policy['revision']:
+            raise web.HTTPConflict(text='Dostęp zmienił się. Spróbuj ponownie.')
+        return new_session(policy, authenticated=True)
+
+    def new_session(policy, authenticated):
         if len(sessions) >= 32:
             del sessions[next(iter(sessions))]
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        sessions[token] = dict(csrf=csrf, expires=now + 8 * 3600)
-        response = web.json_response({'csrf': csrf})
+        sessions[token] = dict(csrf=csrf, expires=time.monotonic() + 8 * 3600,
+                               revision=policy['revision'], authenticated=authenticated)
+        response = web.json_response({'csrf': csrf, 'password_required': policy['password_required']})
         response.set_cookie(cookie_name, token, secure=secure, httponly=True, samesite='Strict', path='/', max_age=8*3600)
         return response
 
     async def session(request):
-        return web.json_response({'csrf': request['session']['csrf']})
+        if request['session'] is None:
+            return new_session(request['policy'], authenticated=False)
+        return web.json_response({'csrf': request['session']['csrf'],
+                                  'password_required': request['policy']['password_required']})
+
+    async def access_settings(request):
+        if request.method == 'GET':
+            return web.json_response(dict(access.public(request['policy']), transport=request.scheme))
+        data = await body(request)
+        revision = data.pop('revision')
+        result = await asyncio.to_thread(access.save, data, revision)
+        sessions.clear()
+        response = web.json_response(dict(access.public(result), transport=request.scheme))
+        response.del_cookie(cookie_name, path='/', secure=secure, httponly=True, samesite='Strict')
+        return response
 
     async def logout(request):
         sessions.pop(request.cookies.get(cookie_name, ''), None)
@@ -152,6 +172,12 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
 
     async def station_list(request):
         return web.json_response(await asyncio.to_thread(stations.read))
+
+    async def station_order(request):
+        data = await body(request)
+        if set(data) != {'revision', 'ids'}:
+            raise ValueError('fields')
+        return web.json_response(await asyncio.to_thread(stations.reorder, data['ids'], data['revision']))
 
     async def station_change(request):
         data = await body(request)
@@ -183,17 +209,59 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         raw = await asyncio.to_thread(read_json, state_dir / 'status.json', {})
         if not isinstance(raw, dict):
             raw = {}
-        safe = {k: raw.get(k) for k in ('source', 'state', 'title', 'artist', 'volume', 'station_id', 'updated_at')}
-        safe.update(version=VERSION, fresh=isinstance(raw.get('updated_at'), (float, int))
+        safe = {k: raw.get(k) for k in ('source', 'state', 'title', 'artist', 'volume', 'station_id', 'updated_at', 'wifi')}
+        safe.update(version=ota_client.version(VERSION), fresh=isinstance(raw.get('updated_at'), (float, int))
                     and 0 <= time.time() - raw['updated_at'] < 15,
                     services=await asyncio.to_thread(service_states))
         return web.json_response(safe)
 
+    async def ota_status(request):
+        try:
+            result = await asyncio.to_thread(ota_client.request, 'status')
+        except OSError:
+            result = dict(available=False, busy=False, can_rollback=False, phase='unavailable',
+                          message='Aktualizacje wymagają pierwszej instalacji mechanizmu na urządzeniu.')
+        return web.json_response(result)
+
+    async def ota_install(request):
+        if upload_gate.locked():
+            raise web.HTTPConflict(text='Inna paczka jest już przesyłana.')
+        if request.content_length is not None and request.content_length > ota_client.MAX_PACKAGE:
+            raise web.HTTPRequestEntityTooLarge(max_size=ota_client.MAX_PACKAGE,
+                                                actual_size=request.content_length)
+        async with upload_gate:
+            data = bytearray()
+            async def receive():
+                async for chunk in request.content.iter_chunked(64 * 1024):
+                    if len(data) + len(chunk) > ota_client.MAX_PACKAGE:
+                        raise web.HTTPRequestEntityTooLarge(max_size=ota_client.MAX_PACKAGE,
+                                                            actual_size=len(data) + len(chunk))
+                    data.extend(chunk)
+            try:
+                await asyncio.wait_for(receive(), timeout=60)
+            except asyncio.TimeoutError:
+                raise web.HTTPRequestTimeout(text='Przesyłanie paczki trwało zbyt długo.')
+            if not data:
+                raise ValueError('Pusta paczka')
+            result = await asyncio.to_thread(ota_client.request, 'install', bytes(data))
+        return web.json_response(result, status=202)
+
+    async def ota_rollback(request):
+        data = await body(request)
+        if set(data) != {'confirm'} or not isinstance(data['confirm'], str) or not data['confirm']:
+            raise ValueError('Potwierdzenie przywracania')
+        result = await asyncio.to_thread(ota_client.request, 'rollback', expected=data['confirm'])
+        return web.json_response(result, status=202)
+
     app.add_routes([web.get('/', asset), web.get('/app.js', asset), web.get('/app.css', asset),
                     web.post('/api/login', login), web.get('/api/session', session), web.post('/api/logout', logout),
                     web.get('/api/stations', station_list), web.post('/api/stations', station_change),
+                    web.put('/api/stations/order', station_order),
                     web.patch('/api/stations/{id}', station_change), web.delete('/api/stations/{id}', station_change),
-                    web.get('/api/settings', settings), web.put('/api/settings', settings), web.get('/api/status', status)])
+                    web.get('/api/settings', settings), web.put('/api/settings', settings), web.get('/api/status', status),
+                    web.get('/api/ota', ota_status), web.post('/api/ota/install', ota_install),
+                    web.post('/api/ota/rollback', ota_rollback),
+                    web.get('/api/access', access_settings), web.put('/api/access', access_settings)])
     return app
 
 
@@ -201,30 +269,49 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', default='/etc/kadius/clock.json')
     parser.add_argument('--set-password', action='store_true')
+    parser.add_argument('--disable-password', action='store_true', help='Explicit local administrator action')
     parser.add_argument('--bind', default='127.0.0.1')
-    parser.add_argument('--port', type=int, default=8443)
-    parser.add_argument('--hosts', nargs='+', default=['localhost:8443', '127.0.0.1:8443'])
+    parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--hosts', nargs='+', default=['localhost:8080', '127.0.0.1:8080'])
+    parser.add_argument('--https', action='store_true', help='Use the existing local certificate')
     parser.add_argument('--cert', default='/var/lib/kadius/web/tls.crt')
     parser.add_argument('--key', default='/var/lib/kadius/web/tls.key')
     parser.add_argument('--dev-http', action='store_true', help='Local development only')
     args = parser.parse_args()
     cfg = load_config(args.config)
-    if args.set_password:
+    if args.set_password or args.disable_password:
+        if args.set_password and args.disable_password:
+            parser.error('Wybierz ustawienie lub wyłączenie hasła.')
+        store = AccessStore(cfg['state_dir'])
+        try:
+            revision = store.read()['revision']
+        except FileNotFoundError:
+            revision = 0
+        if args.disable_password:
+            store.save(dict(password_required=False), revision)
+            print('Logowanie wyłączone. Dostęp do panelu ma sieć lokalna.')
+            return
         first = getpass.getpass('Nowe hasło panelu (minimum 12 znaków): ')
         second = getpass.getpass('Powtórz hasło: ')
         if first != second:
             parser.error('Hasła nie są jednakowe')
-        atomic_json(Path(cfg['state_dir']) / 'web-auth.json', password_record(first))
+        store.save(dict(password_required=True, password=first, password_confirm=second), revision)
         print('Hasło zapisane. Zrestartuj kadius-web, jeśli panel już działa.')
         return
     if args.dev_http and args.bind != '127.0.0.1':
         parser.error('Tryb HTTP jest dostępny wyłącznie na 127.0.0.1')
+    try:
+        bind = ipaddress.ip_address(args.bind)
+        if not (bind.is_private or bind.is_loopback) or bind.is_unspecified or bind.is_multicast:
+            raise ValueError('LAN address required')
+    except ValueError:
+        parser.error('Wymagany konkretny adres IP sieci lokalnej lub loopback.')
     context = None
-    if not args.dev_http:
+    if args.https and not args.dev_http:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.key)
-    web.run_app(create_app(cfg, args.hosts, secure=not args.dev_http), host=args.bind, port=args.port,
+    web.run_app(create_app(cfg, args.hosts, secure=context is not None), host=args.bind, port=args.port,
                 ssl_context=context, access_log=None, keepalive_timeout=15, shutdown_timeout=10)
 
 

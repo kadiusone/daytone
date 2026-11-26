@@ -86,6 +86,10 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(path.read_text(), "20")
         light.set_night(False)
         self.assertEqual(path.read_text(), "204")
+        light.set_night(False, 50)
+        self.assertEqual(path.read_text(), "128")
+        light.set_night(False, 100)
+        self.assertEqual(path.read_text(), "255")
         light.restore()
         self.assertEqual(path.read_text(), "128")
 
@@ -406,7 +410,8 @@ class UITests(unittest.TestCase):
 
     def test_station_list_paging_return_and_selection(self):
         day = datetime(2026, 11, 21, 12)
-        self.cfg["stations"] += [{"name": "Długa nazwa polskiej stacji radiowej", "url": "https://example.com/radio"}]
+        self.cfg["stations"] += [{"name": "Długa nazwa polskiej stacji radiowej", "url": "https://example.com/radio"},
+                                 {"name": "Stacja na drugiej stronie", "url": "https://example.com/radio-2"}]
         from kadius_clock.stations import seed_stations
         self.player.update(stations=seed_stations(self.cfg["stations"]))
         self.player.submit("station", 0)
@@ -415,24 +420,24 @@ class UITests(unittest.TestCase):
             self.ui.touch((640, 324))
             self.ui.render(day)
             self.assertTrue(self.ui.station_list)
-            self.assertEqual(len([a for _, a, _ in self.ui.buttons if a == "station"]), 4)
-            self.ui.touch((700, 334))
+            self.assertEqual(len([a for _, a, _ in self.ui.buttons if a == "station"]), 5)
+            self.ui.touch((700, 438))
             self.ui.render(day)
             self.assertEqual(self.ui.page, 1)
             self.assertEqual(len([a for _, a, _ in self.ui.buttons if a == "station"]), 1)
-            self.ui.touch((700, 104))  # Return does not change the current stream.
+            self.ui.touch((740, 104))  # Return does not change the current stream.
             self.ui.render(day)
             submit.assert_not_called()
             self.assertFalse(self.ui.station_list)
             self.ui.touch((640, 324))
             self.ui.render(day)
-            self.ui.touch((700, 334))
+            self.ui.touch((700, 438))
             self.ui.render(day)
             self.ui.touch((150, 174))
-            submit.assert_called_once_with("station", self.player.snapshot()["stations"][4]["id"])
+            submit.assert_called_once_with("station", self.player.snapshot()["stations"][5]["id"])
         self.ui.render(day)
         self.assertFalse(self.ui.station_list)
-        self.assertEqual(self.player.snapshot()["station"], 4)
+        self.assertEqual(self.player.snapshot()["station"], 5)
 
     def test_title_wraps_within_two_lines_and_fits_station_labels(self):
         title = "Żółć i Łódź " * 20
@@ -550,7 +555,7 @@ class UITests(unittest.TestCase):
                 self.assertTrue(self.ui.saver_active)
                 self.player.update(**change)
                 self.ui.render(day)
-                self.assertFalse(self.ui.saver_active, change)
+                self.assertEqual(self.ui.saver_active, not bool(change.get("error") or change.get("busy")), change)
         self.player.update(state="playing", error="", busy=False)
         self.ui.display_settings["saver_enabled"] = False
         with patch("kadius_clock.app.time.monotonic", return_value=1000):
@@ -583,6 +588,31 @@ class UITests(unittest.TestCase):
             self.ui.render(datetime(2026, 11, 22, 7))
         self.assertFalse(self.ui.night)
 
+    def test_brightness_preferences_and_hardware_wake(self):
+        day = datetime(2026, 11, 21, 12)
+        night = datetime(2026, 11, 21, 23)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "brightness"
+            path.write_text("255")
+            (path.parent / "max_brightness").write_text("255")
+            self.ui.backlight = Backlight(dict(path=str(path), day_percent=100, night_percent=4))
+            self.ui.render(day)
+            self.ui.touch((550, 30))
+            self.ui.render(day)
+            self.ui.touch((620, 290))  # Day minus one percent.
+            self.ui.render(day)
+            self.ui.touch((680, 442))
+            self.ui.render(day)
+            self.assertEqual(path.read_text(), "252")
+            self.ui.render(night)
+            self.assertEqual(path.read_text(), "10")
+            self.ui.touch((400, 200))
+            self.ui.render(night)
+            self.assertEqual(path.read_text(), "252")
+            self.ui.wake_until = 0
+            self.ui.render(night)
+            self.assertEqual(path.read_text(), "10")
+
     def test_saver_settings_save_cancel_error_and_blocking_views(self):
         day = datetime(2026, 11, 21, 12)
         with tempfile.TemporaryDirectory() as folder:
@@ -592,7 +622,7 @@ class UITests(unittest.TestCase):
             self.ui.render(day)
             self.ui.touch((450, 220))  # Two minutes.
             self.ui.render(day)
-            self.ui.touch((680, 365))
+            self.ui.touch((680, 442))
             self.assertEqual(load_display_settings(self.ui.settings_path)["saver_seconds"], 120)
             self.assertFalse(self.ui.settings_open)
             self.ui.render(day)
@@ -600,13 +630,13 @@ class UITests(unittest.TestCase):
             self.ui.render(day)
             self.ui.touch((670, 115))  # Disable, then cancel.
             self.ui.render(day)
-            self.ui.touch((100, 365))
+            self.ui.touch((100, 442))
             self.assertTrue(self.ui.display_settings["saver_enabled"])
             self.ui.render(day)
             self.ui.touch((550, 30))
             self.ui.render(day)
             with patch("kadius_clock.preferences.atomic_json", side_effect=PermissionError):
-                self.ui.touch((680, 365))
+                self.ui.touch((680, 442))
             self.assertTrue(self.ui.settings_open)
             self.assertTrue(self.ui.settings_error)
             for settings, stations in ((True, False), (False, True)):

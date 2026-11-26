@@ -9,7 +9,7 @@
   "spotify_device_id": "",
   "weather": {"latitude": 50.8661, "longitude": 20.6286, "city": "Kielce", "interval": 900},
   "night": {"start": "22:00", "end": "07:00", "wake_seconds": 30},
-  "backlight": {"path": "", "day_percent": 85, "night_percent": 8},
+  "backlight": {"path": "/sys/class/backlight/10-0045/brightness", "day_percent": 100, "night_percent": 4},
   "stations": [
     {"name": "Groove Salad", "url": "https://ice5.somafm.com/groovesalad-128-mp3", "cover": ""},
     {"name": "Drone Zone", "url": "https://ice5.somafm.com/dronezone-128-mp3", "cover": ""},

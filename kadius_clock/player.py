@@ -8,11 +8,11 @@ import time
 from pathlib import Path
 
 from .core import atomic_json, http_url, read_json
-from .preferences import Preferences, defaults
+from .preferences import DISPLAY_FILE, Preferences, defaults
 from .mpd import MPD
 from .net import Weather, fetch
 from .spotify import Spotify
-from .stations import StationStore, seed_stations
+from .stations import StationStore, StationConflict, seed_stations
 
 log = logging.getLogger(__name__)
 
@@ -52,8 +52,11 @@ class Player:
                      "artist": "Spotify Connect • Premium", "cover_url": "", "art": None,
                      "station": 0 if stations else None, "stations": stations, "stations_error": station_error,
                      "volume": 50, "error": "", "weather": {},
-                     "api": self.spotify.configured or demo, "busy": False}
-        self.preferences = Preferences(Path(cfg["state_dir"]) / "display.json", cfg)
+                     "api": self.spotify.configured or demo, "busy": False,
+                     "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
+                     "wifi": {"state": "unknown", "signal": None}}
+        self.preferences = Preferences(Path(cfg["state_dir"]) / DISPLAY_FILE, cfg,
+                                       legacy_path=Path(cfg["state_dir"]) / "display.json")
         self.data["display_settings"] = defaults(cfg)
         self.data["preferences_error"] = ""
         if not demo:
@@ -85,6 +88,7 @@ class Player:
         self.next_status = time.monotonic() + 3
         state = self.snapshot()
         safe = {key: state[key] for key in ("source", "state", "title", "artist", "volume", "station_id")}
+        safe['wifi'] = state['wifi']
         safe.update(updated_at=time.time(), version="1.1.0")
         try:
             atomic_json(Path(self.cfg["state_dir"]) / "status.json", safe)
@@ -111,7 +115,7 @@ class Player:
             self.update(stations_error="")
             return
         selected = next((i for i, s in enumerate(stations) if s["id"] == state["station_id"]), None)
-        changes = dict(stations=stations, station=selected, stations_error="")
+        changes = dict(stations=stations, station=selected, stations_error="", stations_revision=document['revision'])
         if state["source"] == "radio" and state["station_id"] is not None:
             old = state["stations"][state["station"]]
             new = stations[selected] if selected is not None else None
@@ -153,7 +157,7 @@ class Player:
                         weather={"temperature_2m": 8, "apparent_temperature": 6, "weather_code": 2,
                                  "wind_speed_10m": 11, "fetched_at": time.time()})
             return
-        for target in (self.run, self.resources):
+        for target in (self.run, self.resources, self.wifi_resources):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self.threads.append(thread)
@@ -163,7 +167,24 @@ class Player:
         for thread in self.threads:
             thread.join(timeout=1)
 
+    def wifi_resources(self):
+        from .wifi import read_wifi
+        while not self.stopping.is_set():
+            try:
+                status = read_wifi()
+            except Exception:
+                status = {'state': 'unknown', 'signal': None}
+            self.update(wifi=status)
+            self.stopping.wait(5)
+
     def submit(self, action, value=None):
+        if action == 'reorder':
+            if self.snapshot()['reorder_pending']:
+                return
+            self.update(reorder_pending=True, reorder_error='')
+            if self.demo:
+                self.reorder_stations(*value)
+                return
         if action == "station":
             try:
                 state = self.snapshot()
@@ -189,9 +210,48 @@ class Player:
         try:
             self.commands.put_nowait((action, value))
         except queue.Full:
+            if action == 'reorder':
+                self.update(reorder_pending=False, reorder_error='Poczekaj na wykonanie poleceń')
+                return
             self.update(error="Poczekaj na wykonanie poleceń")
 
+    def reorder_stations(self, identifiers, revision):
+        # Split the write from the refresh so each failure reports honestly:
+        # a failed refresh after a successful write must not say "not saved".
+        try:
+            if self.station_store:
+                self.station_store.reorder(identifiers, revision)
+            else:
+                state = self.snapshot()
+                if revision != state['stations_revision']:
+                    raise StationConflict('Lista stacji zmieniła się. Spróbuj ponownie.')
+                records = {s['id']: s for s in state['stations']}
+                if len(identifiers) != len(records) or set(identifiers) != set(records):
+                    raise ValueError('Nieprawidłowa kolejność stacji')
+                ordered = [records[identifier] for identifier in identifiers]
+                self.update(stations=ordered, stations_revision=revision + 1,
+                            station=identifiers.index(state['station_id']) if state['station_id'] else None)
+        except StationConflict:
+            try:
+                self.refresh_stations()
+            except (OSError, ValueError, RuntimeError):
+                self.update(reorder_error='Lista została zmieniona. Nie odświeżono danych; spróbuj ponownie.')
+            else:
+                self.update(reorder_error='Lista została zmieniona. Odświeżono dane; spróbuj ponownie.')
+        except (OSError, ValueError):
+            self.update(reorder_error='Nie zapisano kolejności. Spróbuj ponownie.')
+        else:
+            try:
+                self.refresh_stations()
+            except (OSError, ValueError, RuntimeError):
+                self.update(reorder_error='Zapisano kolejność, ale nie odświeżono listy. Spróbuj ponownie.')
+        finally:
+            self.update(reorder_pending=False)
+
     def execute(self, action, value=None):
+        if action == 'reorder':
+            self.reorder_stations(*value)
+            return
         state = self.snapshot()
         if action == "station":
             index = self.station_index(value, state)

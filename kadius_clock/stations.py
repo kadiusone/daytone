@@ -113,6 +113,18 @@ class StationStore:
         record = station_record(dict(id=uuid4().hex, name=name, url=url, cover=cover))
         return self.change(lambda stations: stations.append(record), expected_revision)
 
+    def reorder(self, ids, expected_revision):
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise StationError("Nieprawidłowa wersja listy stacji")
+        if not isinstance(ids, list) or any(not isinstance(identifier, str) for identifier in ids):
+            raise StationError("Wymagana pełna lista identyfikatorów stacji")
+        def reorder(stations):
+            by_id = {station["id"]: station for station in stations}
+            if len(ids) != len(by_id) or set(ids) != set(by_id):
+                raise StationError("Kolejność musi zawierać każdą stację dokładnie raz")
+            stations[:] = [by_id[identifier] for identifier in ids]
+        return self.change(reorder, expected_revision)
+
     def edit(self, identifier, fields, expected_revision=None):
         if not fields or set(fields) - {"name", "url", "cover"}:
             raise StationError("Wybierz nazwę, adres lub logo do edycji")

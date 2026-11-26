@@ -1,0 +1,11 @@
+[Unit]
+Description=Daytone restore interrupted application update
+Before=kadius-clock.service kadius-web.service daytone-ota.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/daytone-ota/ota.py recover
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

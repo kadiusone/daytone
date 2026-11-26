@@ -10,7 +10,7 @@ Group=kadius
 WorkingDirectory=/opt/kadius
 Environment=PYTHONPATH=/opt/kadius
 EnvironmentFile=/etc/kadius/web.env
-ExecStart=/usr/bin/python3 -m kadius_clock.web --bind ${KADIUS_WEB_BIND} --port 8443 --hosts ${KADIUS_WEB_IP_HOST} kadius-music-clock.local:8443 localhost:8443 127.0.0.1:8443
+ExecStart=/usr/bin/python3 -m kadius_clock.web --bind ${KADIUS_WEB_BIND} --port 8080 --hosts ${KADIUS_WEB_BIND}:8080 kadius-music-clock.local:8080 localhost:8080 127.0.0.1:8080
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15
@@ -21,7 +21,7 @@ PrivateDevices=true
 ProtectHome=true
 ProtectSystem=strict
 ReadWritePaths=/var/lib/kadius
-ReadOnlyPaths=/var/lib/kadius/web /var/lib/kadius/web-auth.json
+ReadOnlyPaths=/var/lib/kadius/web -/var/lib/kadius/web-auth.json
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

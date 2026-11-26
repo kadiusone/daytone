@@ -22,11 +22,11 @@ Pakiet dystrybucyjny nazywa się `daytone`, a polecenia to `daytone`, `daytone-w
 - Spotify Connect przez Raspotify: wybór muzyki i pełne sterowanie w telefonie. Lokalne zdarzenia librespot dostarczają tytuł, artystę i okładkę, jeżeli dana wersja je emituje. Nie wymagają aplikacji deweloperskiej.
 - Oficjalny Soloist: lokalne sterowanie dotykowe, metadane i okładki przez własne API na loopback. Wymaga klucza Soloist i sparowania przez telefon; nie wymaga OAuth Web API.
 - Opcjonalny OAuth PKCE / Spotify Web API: pauza, wznowienie, następny, poprzedni, głośność i odczyt metadanych z ekranu. Bez `client_secret`. Polecenia zawsze wskazują urządzenie Daytone, nigdy przypadkowy aktywny telefon.
-- Tryb nocny 22:00–07:00: czarne tło i przygaszony zegar, dotyk budzi na 30 sekund bez uruchamiania przycisku pod palcem. Przycisk przełącza auto → noc włączona → wyłączona → auto. Opcjonalne fizyczne przyciemnianie podświetlenia.
+- Tryb nocny 22:00–07:00: czarne tło i zmniejszona jasność podświetlenia, dotyk budzi na 30 sekund bez uruchamiania przycisku pod palcem. Przycisk przełącza auto → noc włączona → wyłączona → auto. Regulacja podświetlenia w ustawieniach ekranu i panelu WWW.
 - Szczegóły pogody otwierane dotykiem: czas aktualizacji i źródło Open-Meteo. Nieaktualne dane mają ostrzeżenie na ekranie głównym. Radio ma jeden przycisk GRAJ/STOP; wskazówki połączenia Spotify pojawiają się przy braku sesji.
 - Wspólny panel radia i Spotify: okładka 192×192, tytuł do dwóch wierszy i wykonawca; po lewej zegar, data i skrócona pogoda. Przyciski transportu korzystają z ikon, obszary dotyku mają minimum 48×48 px.
 - Dotknięcie okładki lub ikony powiększenia otwiera pełny player: okładka do 320×320 z zachowaniem proporcji, większy tytuł, wykonawca, mały zegar i przycisk „Wróć”. Sterowanie działa w obu widokach, a zmiana widoku nie wysyła poleceń audio. Harmonogram nocy nadal ma pierwszeństwo; podczas grania dotyk odsłania pełny player ze sterowaniem.
-- Wygaszacz muzyczny po 60 s grania bez dotyku: duża okładka i tytuł bez kontrolek. Pierwszy dotyk tylko odsłania sterowanie. Przycisk „Ekran” pozwala wybrać 30 s / 1 / 2 / 5 min albo wyłączyć automat; ustawienia są zapisywane w `state_dir/display.json`. Pauza, STOP i błąd kończą automatyczny widok. Nocą muzyka ma przygaszony player, a bez odtwarzania wyświetlany jest zegar. Widoki pasywne odświeżają się 2 FPS.
+- Całodobowy wygaszacz po 30 s / 1 / 2 / 5 min bez dotyku: zegar i data przy pauzie/STOP, okładka z utworem podczas grania. Osobna jasność wygaszacza dzień/noc. Opcjonalna ochrona przesuwa obraz co minutę i może wygasić ekran po dłuższym czasie. Pierwszy dotyk tylko wybudza; muzyka nie jest zatrzymywana. Ustawienia: Ekran → Ogólne / Jasność / Ochrona lub panel WWW → Ekran i noc. [Szczegóły i odbiór](docs/SCREENSAVER.md). Widoki pasywne odświeżają się 2 FPS.
 - Autostart systemd, restart po awarii, oddzielne wątki I/O, ograniczone kolejki i rozmiary pobieranych obrazów.
 
 ## Ważne granice Spotify
@@ -135,7 +135,7 @@ Edytuj `/etc/kadius/clock.json`, następnie `sudo systemctl restart kadius-clock
 
 Podawaj **bezpośredni strumień HTTP(S)** obsługiwany przez MPD, nie stronę WWW ani playlistę `.pls`/`.m3u`. MPD `add` nie rozwiązuje tu takich playlist. Dodaj poprawne URL polskich stacji według nadawców. Wspierane jest 0–100 stacji, cztery na stronie. Po pierwszym uruchomieniu lista trafia do `state_dir/stations.json`; późniejsze zmiany sekcji `stations` w `clock.json` nie zastępują zapisanej listy. ICY często daje tylko jeden tekst tytułu albo samą nazwę stacji; okładki utworów radiowych nie są zgadywane. Pole `cover` jest statycznym obrazem/logo stacji; brak danych daje neutralną grafikę. Obrazy pobierane są tylko po HTTPS, do 4 MB / 4 mln pikseli i zmniejszane do maksymalnie 384×384 z zachowaniem proporcji. W pamięci pozostaje tylko bieżący obraz i jego warianty 192×192 oraz 320×320 do obu widoków.
 
-`night.start` / `night.end`: `HH:MM`; jednakowe godziny wyłączają harmonogram. `wake_seconds`: czas chwilowego wybudzenia. Bez `backlight.path` tryb nocny zmienia wyłącznie piksele — podświetlenie LCD nadal świeci. Jeśli panel udostępnia np. `/sys/class/backlight/rpi_backlight/brightness`:
+`night.start` / `night.end`: `HH:MM`; jednakowe godziny wyłączają harmonogram. `wake_seconds`: czas chwilowego wybudzenia. Tryb nocny reguluje fizyczne podświetlenie, bez nakładki przyciemniającej obraz. Bez poprawnego `backlight.path` i uprawnień zapis nie zmieni jasności panelu. Jeśli panel udostępnia np. `/sys/class/backlight/rpi_backlight/brightness`:
 
 ```bash
 ls /sys/class/backlight
@@ -144,7 +144,11 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=backlight
 ```
 
-Wpisz znalezioną ścieżkę do `backlight.path`. Reguła pozwala grupie `video` zmieniać jasność; aplikacja odczytuje `max_brightness`, używa `day_percent` / `night_percent` i przy prawidłowym zamknięciu przywraca wartość początkową. Nie zapisuje do sysfs w demo. Jeśli panel nie ma sterownika podświetlenia, potrzebuje rozwiązania producenta. Niektóre ekrany mają minimalną skuteczną jasność wyższą niż 1.
+Wpisz znalezioną ścieżkę do `backlight.path`. Reguła pozwala grupie `video` zmieniać jasność; aplikacja odczytuje `max_brightness`, używa zapisanych poziomów `day_percent` / `night_percent` z `state_dir/display-v2.json` (początkowo ze starszego `display.json` lub `clock.json`) i przy prawidłowym zamknięciu przywraca wartość początkową. Nie zapisuje do sysfs w demo. Jeśli panel nie ma sterownika podświetlenia, potrzebuje rozwiązania producenta. Niektóre ekrany mają minimalną skuteczną jasność wyższą niż 1.
+
+Na sprawdzonym panelu DSI ścieżka to `/sys/class/backlight/10-0045/brightness`, zakres 1–255. Domyślne poziomy: dzień 100%, noc 4% (10/255). W „Ekran” są przyciski −/+ co 1%, a panel WWW ma pola 1–100%. Zmiany stosowane są po zapisaniu, również bez zmiany trybu. Dotyk w nocy przywraca na 30 sekund poziom dzienny. Nie stosujemy dodatkowego przyciemnienia pikseli.
+
+Aktualizacja istniejącego urządzenia: paczka `outputs/daytone-brightness-20261123.tar.gz`, następnie `sudo bash scripts/deploy-brightness.sh` w jej rozpakowanym katalogu. Skrypt sprawdza manifest, zachowuje kod i konfigurację w `/var/backups/kadius/brightness-*`, ustawia sterownik i uprawnienia oraz restartuje zegar i aktywny panel WWW. Błąd wdrożenia przywraca kopię; prywatne klucze i dane stacji pozostają zachowane.
 
 ## Zarządzanie stacjami — pierwszy etap
 
@@ -167,7 +171,7 @@ Operacje używają blokady pliku i weryfikują rewizję w tej samej sekcji co za
 
 ## Panel WWW w domowej sieci
 
-Panel działa jako osobna usługa `kadius-web`. Udostępnia stacje (dodawanie, edycja i potwierdzane usuwanie), ustawienia wygaszacza i nocy oraz stan odtwarzacza i usług. Restart panelu nie restartuje zegara ani audio. Aktualizacje OTA pozostają następnym etapem.
+Panel działa jako osobna usługa `kadius-web`. Udostępnia stacje (dodawanie, edycja i potwierdzane usuwanie), ustawienia wygaszacza i nocy oraz stan odtwarzacza i usług. Restart panelu nie restartuje zegara ani audio. Sekcja Urządzenie udostępnia podpisane aktualizacje OTA i ustawienia dostępu.
 
 Pierwsza instalacja na Pi:
 
@@ -177,11 +181,11 @@ sudo bash scripts/install-web.sh
 
 Instalator doinstaluje systemowy `python3-aiohttp`, uruchomi testy przed podmianą kodu i poprosi o własne hasło panelu (minimum 12 znaków). Hasło wpisujesz lokalnie bez echa; zapisywany jest solony hash PBKDF2, nigdy jawne hasło. Nie wpisuj hasła do konfiguracji ani czatu. Przed zmianami powstaje kopia `/var/backups/kadius/web-<czas>-<pid>/`.
 
-Po instalacji otwórz adres HTTPS wyświetlony przez skrypt, np. `https://192.0.2.10:8443`. Telefon musi być w tej samej sieci. Serwer wiąże się z adresem LAN Pi, nie ustawia przekierowania portów. Jeśli działa mDNS, dostępny jest także `https://kadius-music-clock.local:8443`.
+Po instalacji otwórz `http://192.0.2.10:8080` (lub `http://kadius-music-clock.local:8080`). Telefon musi być w tej samej sieci. Serwer wiąże się z adresem LAN Pi i nie ustawia przekierowania portów.
 
-Certyfikat HTTPS jest generowany lokalnie na rok, obejmuje IP Pi i nazwę lokalną. Przeglądarka może wymagać ręcznego zaakceptowania lub zaufania certyfikatowi; jego odcisk SHA-256 pokazuje instalator. Porównaj go z certyfikatem urządzenia. Zmiana IP wymaga ponownej konfiguracji adresu usługi i certyfikatu; nie wystawiaj panelu do Internetu.
+HTTP jest domyślnym transportem. W **Urządzenie → Dostęp do panelu** można wyłączyć lub ponownie włączyć hasło. Dotychczasowe instalacje zachowują logowanie do świadomej zmiany. Po wyłączeniu hasła panel obsługują urządzenia w LAN; sesje, CSRF i podpisy OTA nadal obowiązują. Migracja istniejącego urządzenia: [docs/WEB-ACCESS.md](docs/WEB-ACCESS.md).
 
-Ustawienia WWW i ekranu używają jednego `display.json` z rewizją. Konflikt edycji zachowuje poprzedni zapis i informuje o ponownym odczycie. Sesje trwają do 8 godzin i wygasają po restarcie panelu. Panel sprawdza Host/Origin, token CSRF i rozmiar żądań; logowanie ma limit prób. Status zawiera wyłącznie wybrane dane odtwarzacza, bez tokenów, konfiguracji Spotify i surowych logów.
+Ustawienia WWW i ekranu używają jednego `display-v2.json` z rewizją; stary `display.json` pozostaje zachowany do cofnięcia OTA. Konflikt edycji zachowuje poprzedni zapis i informuje o ponownym odczycie. Sesje trwają do 8 godzin i wygasają po restarcie panelu. Panel sprawdza Host/Origin, token CSRF i rozmiar żądań; logowanie ma limit prób. Status zawiera wyłącznie wybrane dane odtwarzacza, bez tokenów, konfiguracji Spotify i surowych logów.
 
 Zmiana hasła lokalnie:
 
@@ -283,3 +287,7 @@ Cofnięcie wykonuj przez SSH: zatrzymaj i wyłącz `kadius-clock`, MPD oraz Rasp
 Przy cofaniu migracji Soloist zatrzymaj i wyłącz również `kadius-soloist` oraz `kadius-pulse`, usuń ich jednostki i świadomie zachowaj lub usuń prywatny klucz `/etc/kadius/soloist.key`, sesję `/var/lib/kadius-soloist` oraz cache. Przywróć reguły sudo właściwe dla wybranego backendu. Jeśli potrzebujesz ponownie zwykłego PulseAudio użytkownika, przywróć jego globalne jednostki użytkownika wyłączone przez migrację.
 
 Kod: MIT. Pygame, Pillow, MPD, Raspotify/librespot, strumienie radiowe i Spotify mają własne licencje/warunki. Dane pogodowe: [Open-Meteo](https://open-meteo.com/en/docs), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); atrybucja jest również widoczna na ekranie. Projekt do osobistego użytku, bez certyfikacji Spotify ani Raspberry Pi.
+
+## Aktualizacje aplikacji OTA
+
+Podpisane paczki, przywracanie wersji i instrukcja pierwszej instalacji: [docs/OTA.md](docs/OTA.md). Po zainstalowaniu mechanizmu używaj **Panel → Urządzenie → Aktualizacje aplikacji**.

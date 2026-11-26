@@ -34,6 +34,9 @@ EOF
     exit 0
 fi
 ((EUID == 0)) || { echo "Run with sudo (or use --dry-run)"; exit 1; }
+[[ ! -f /opt/daytone/state.json ]] || {
+ echo 'OTA jest aktywne. Aktualizuj aplikację podpisaną paczką w panelu.' >&2; exit 1;
+}
 [[ -e /etc/os-release ]] || { echo "Raspberry Pi OS required"; exit 1; }
 source /etc/os-release
 [[ "${VERSION_CODENAME:-}" == trixie ]] || { echo "Use Raspberry Pi OS Lite Trixie; this installer targets Debian 13."; exit 1; }
@@ -94,6 +97,13 @@ usermod -aG audio,video,render,input,tty kadius
 usermod -aG audio raspotify
 usermod -aG audio mpd
 install -d -m 0755 /opt/kadius /etc/kadius /etc/raspotify /etc/systemd/system/raspotify.service.d
+if [[ -d /sys/class/backlight/10-0045 ]]; then
+    install -d -m 0755 /etc/udev/rules.d
+    install -m 0644 "$ROOT/deploy/99-kadius-backlight.rules" /etc/udev/rules.d/99-kadius-backlight.rules
+    udevadm control --reload-rules
+    udevadm trigger --subsystem-match=backlight
+    udevadm settle
+fi
 install -d -m 0700 -o kadius -g kadius /var/lib/kadius
 install -d -m 0755 -o mpd -g audio /var/lib/mpd/music /var/lib/mpd/playlists
 cp -r "$ROOT/kadius_clock" /opt/kadius/

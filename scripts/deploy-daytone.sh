@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Apply the Daytone branding to an existing installation without reinstalling it.
 set -euo pipefail
+[[ ! -f /opt/daytone/state.json ]] || {
+ echo 'OTA jest aktywne. Aktualizuj aplikację podpisaną paczką w panelu.' >&2; exit 1;
+}
 [[ $EUID == 0 ]] || { echo 'Uruchom ten skrypt przez sudo.' >&2; exit 1; }
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -22,12 +25,14 @@ rollback() {
     exit 1
 }
 trap rollback ERR
-for file in __init__.py app.py net.py player.py soloist.py spotify.py stations.py; do
+for file in __init__.py app.py net.py player.py soloist.py spotify.py stations.py preferences.py station_art.py wifi.py ota_client.py; do
     install -o root -g root -m 0644 "kadius_clock/$file" "/opt/kadius/kadius_clock/$file.new"
     mv "/opt/kadius/kadius_clock/$file.new" "/opt/kadius/kadius_clock/$file"
 done
-install -o root -g root -m 0644 kadius_clock/web_assets/index.html /opt/kadius/kadius_clock/web_assets/index.html.new
-mv /opt/kadius/kadius_clock/web_assets/index.html.new /opt/kadius/kadius_clock/web_assets/index.html
+for file in index.html app.js; do
+    install -o root -g root -m 0644 "kadius_clock/web_assets/$file" "/opt/kadius/kadius_clock/web_assets/$file.new"
+    mv "/opt/kadius/kadius_clock/web_assets/$file.new" "/opt/kadius/kadius_clock/web_assets/$file"
+done
 python3 - <<'PY'
 import json, os
 from pathlib import Path

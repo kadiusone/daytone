@@ -1,3 +1,109 @@
+## Końcowy odbiór grupy — 23 listopada 2026
+
+Właściciel jednoznacznie zaakceptował wszystkie zadania grupy „Czytelny interfejs
+i pełnoekranowy odtwarzacz” i polecił jej zamknięcie. Grupa i wszystkie 13 kart
+mają status Complete. Wcześniejsze zapisy oczekiwania na odbiór wygaszacza,
+ochrony, ustawień i poprawek UX są historyczne. Karta podświetlenia spoza grupy
+nie została objęta tą zmianą.
+
+Osobna kontrolowana próba cofnięcia OTA na Pi nie została wykonana; właściciel
+zaakceptował zamknięcie całego zakresu bez tej dodatkowej bramki. Nie zmienia to
+dowodów ani nie oznacza wykonania prób awarii lub utraty zasilania. Zachowano
+procedury cofnięcia i ograniczenia skuteczności ochrony wyświetlacza.
+
+## Odstępy formularza Ekran i noc — 1.4.1, 23 listopada 2026
+
+Odsunięto ikonę dropdownu o 15 px od prawej krawędzi, zapewniono miejsce na tekst
+przez prawy padding 48 px. Przyciski zapisu/odczytu mają gap 12 px, na telefonie
+układają się pionowo. Natywne selecty zachowują obsługę klawiatury; w trybie forced
+colors wraca natywny wygląd. Oceniono lokalną przeglądarkę desktop i 390×844.
+Podgląd: Mac `outputs/settings-spacing-desktop.png`. Zmiana wizualna nie wymagała
+nowych testów jednostkowych; kontrola składni JS i whitespace przeszła.
+
+Podpisane OTA: current=1.4.1-16f6088dc3263050, previous=1.4.0-cdf6a95a8edf11dd,
+phase=success, wersja 1.4.1 i świeży status potwierdzone na Pi. Preferencje odczytane
+przed i po aktualizacji były identyczne. Pozostaje ocena wyglądu przez właściciela.
+
+## Wygaszacz i ochrona wyświetlacza 1.4.0 — 23 listopada 2026
+
+Wdrożono na Pi przez produkcyjne OTA. Dziennik verifying → starting → success,
+current=1.4.0-cdf6a95a8edf11dd, previous=1.3.0-096b5896b2ae3664. API potwierdziło
+wersję, świeży status procesu i aktywne kadius-clock oraz mpd. Soloist był nieaktywny
+przed i po aktualizacji. Zmian preferencji produkcyjnych i celowego testu audio
+nie wykonywano. Zachowane domyślne jasności wygaszacza na tym urządzeniu: 70%/3%.
+Ochrona pozostaje wyłączona, czas całkowitego wygaszenia Nigdy.
+
+122 testy lokalne przeszły. Render 800×480 i panel na telefonie/komputerze sprawdzone;
+w lokalnej przeglądarce zapisano i ponownie odczytano ochronę, jasność i czas 15 min.
+Dane testowe nie trafiły na Pi. Starszy display.json pozostaje zachowany dla 1.3,
+nowe zapisy trafiają do display-v2.json. Dokładny kontrakt, artefakty i ograniczenia:
+[SCREENSAVER.md](SCREENSAVER.md).
+
+Do odbioru przez właściciela: fizyczny ruch zegara/okładki, jasność dnia/nocy,
+wygaszenie do zera i wybudzenie dotykiem. Nie deklarowano długotrwałej skuteczności
+przeciw powidokom ani osobnej próby cofnięcia lub awarii OTA na urządzeniu.
+
+## Odbiór właściciela po instalacji — 23 listopada 2026
+
+Właściciel potwierdził: „zainstalowane wszystko działa”. Instalacja/migracja panelu
+HTTP 1.3.0, opcjonalne hasło i normalne działanie urządzenia zostały odebrane.
+Trzy zadania HTTP, hasła oraz migracji oznaczono Complete w Planbanie. Wcześniejsze
+zapisy oczekiwania na ich instalację i odbiór są historyczne. Potwierdzenie pochodzi
+od właściciela; agent nie deklaruje niezależnej weryfikacji przez SSH.
+
+Osobno pozostaje rzeczywista próba podpisanej aktualizacji OTA i kontrolowanego
+cofnięcia na Pi. Ogólny odbiór nie dokumentuje próby awarii, restartu w pending ani
+utraty zasilania. Dotychczasowe 110 testów lokalnych zachowuje opisane ograniczenia.
+
+## Panel HTTP i opcjonalne hasło — 23 listopada 2026
+
+Implementacja lokalna 1.3.0 gotowa do migracji. Domyślny HTTP na 8080, przełącznik
+logowania i nowe hasło w Urządzenie → Dostęp do panelu. Automatyczna sesja bez
+logowania zachowuje CSRF, Host/Origin i ograniczenie do LAN. Stary hash migruje bez
+zmiany dotychczasowego logowania, zmiana polityki unieważnia sesje. Podpisy OTA
+pozostają wymagane. Helper rozpoznaje HTTP i starszy HTTPS, z weryfikacją certyfikatu.
+
+110 testów przeszło lokalnie, w tym rzeczywiste połączenia HTTP/HTTPS, trwałość
+ustawień, ponowne włączenie hasła, konflikty i błędy zapisu. Przeglądarka na danych
+testowych: wejście bez logowania, sekcja dostępu, widok telefonu i komputera.
+Mac: `outputs/panel-http-access-mobile.png`. Pełny kontrakt, pakiet, migracja i
+cofnięcie: [WEB-ACCESS.md](WEB-ACCESS.md).
+
+Nie potwierdzono migracji ani stanu poprzedniego instalatora na Pi. Ostatnia próba
+SSH: Permission denied (publickey,password). Dane i klucze urządzenia nie były
+modyfikowane. Zadania pozostają In Progress do instalacji i odbioru właściciela.
+
+## OTA — 23 listopada 2026
+
+Implementacja lokalna gotowa do pierwszej instalacji. Podpisane paczki Ed25519,
+atomowe wydania, osobny uprzywilejowany aktualizator, kontrola rzeczywiście narysowanej
+klatki i nowego panelu HTTPS, automatyczny powrót oraz odzyskanie dziennika przed
+startem usług po przerwaniu. Dane i konfiguracja poza wydaniami. Interfejs OTA w
+sekcji Urządzenie. Pełny kontrakt, ograniczenia, klucze i cofnięcie: [OTA.md](OTA.md).
+
+99 testów przeszło lokalnie. Rzeczywiste podpisy OpenSSL 3, błędne paczki, ścieżki,
+dowiązania, niezgodność, brak miejsca, przerwanie przełączenia i błędny start,
+przywracanie ręczne, autoryzacja, limity uploadu, lokalny protokół gniazda i blokady.
+Testy lokalnych połączeń HTTP/Unix wykonano poza ograniczeniem sieci sandboxa.
+Składnia Python, JavaScript i skryptów bash poprawna. Przeglądarka: logowanie i widok
+Urządzenie z formularzem OTA przy 390×844 oraz 1280×900, na danych testowych.
+Mac: `outputs/ota-mobile.png`.
+
+Nie wykonano instalatora na Pi, testu jednostek systemd na urządzeniu, rzeczywistego
+OTA, restartu z pending ani fizycznego odbioru audio/ekranu. SSH: Permission denied
+(publickey,password). Paczka startowa i skrypt `scripts/setup-ota-from-mac.sh`
+przygotowane do lokalnego wykonania przez właściciela. Karta pozostaje In Progress.
+
+## Regulacja podświetlenia — 23 listopada 2026
+
+Stan bieżący tego zakresu: implementacja lokalna gotowa do wdrożenia. Właściciel potwierdził ręcznie, że `/sys/class/backlight/10-0045/brightness` zmienia fizyczną jasność: 10 przyciemnia, 255 daje maksimum.
+
+Usunięto ciemną nakładkę na player i przyciemnione kolory zegara nocnego. Jasność dnia/nocy jest zapisywana w `display.json`, z domyślnymi 100%/4% dla nowej konfiguracji. Ekran i panel WWW obsługują 1–100%; dotyk przywraca czasowo poziom dzienny. Demo nie zapisuje do sterownika. Starsze ustawienia zachowują wartości wygaszacza i harmonogramu.
+
+Lokalnie: 79 testów przeszło, w tym zmiana poziomu w tym samym trybie, zapis i walidacja jasności, starsze ustawienia, wybudzenie i powrót do nocy. Testy HTTP wymagały uruchomienia poza ograniczeniem sieci sandboxa. Składnia JavaScript i skryptu wdrożenia poprawna; render ustawień 800×480 sprawdzony wizualnie: `outputs/brightness-settings.png`.
+
+Paczka: `outputs/daytone-brightness-20261123.tar.gz`. Skrypt `scripts/deploy-brightness.sh` zachowuje kod, konfigurację, regułę udev i stan uprawnień w `/var/backups/kadius/brightness-*`; przy błędzie przywraca kopię. Nie podmienia stacji, danych logowania ani kluczy odtwarzacza. Nie sprawdzono wykonania instalatora na Pi, restartu urządzenia ani fizycznego przejścia dzień/noc po aktualizacji: dostęp SSH z tego hosta nie jest obecnie uwierzytelniony.
+
 # Weryfikacja
 
 ## Daytone — 22 listopada 2026
@@ -150,3 +256,10 @@ Ostatni pełny restart po migracji potwierdzono przez zmianę boot_id. Po rozruc
 Żywe API Open-Meteo Kielce odpowiedziało poprawnymi polami temperatury, odczuwalnej, kodu WMO i wiatru. Cztery strumienie SomaFM (Groove Salad, Drone Zone, Secret Agent, DEF CON) zwróciły HTTP 200 / audio/mpeg; z każdego pobrano 2048 bajtów. Powtórzenie: python3 scripts/check_network.py.
 
 Obejrzano lokalne renderingi Spotify/radio/noc oraz obraz rzeczywistego UI zapisany na Pi. Sam obraz w pamięci nie jest dowodem widoczności na panelu — rozróżnienie było kluczowe podczas diagnozy. Odnośniki do źródeł MPD, SDL, Raspberry Pi, Spotify i Open-Meteo są w README.
+
+
+## 2026-11-26 — owner acceptance and repository validation
+
+Owner confirmed correct operation after the latest changes. Wi-Fi power saving was disabled on the active NetworkManager profile and immediately on wlan0 using native commands; SSH verified `Power save: off`, profile `disable`, link connected, and `throttled=0x0`. This system setting lives on the Pi, not in Git.
+
+Repository checks before push: 168 Python unittest tests passed; station reorder Node regression suite passed; Wi-Fi helper fixture: 88 passed, 0 failed, 4 root-only scenarios skipped. The helper itself was not used to change the Pi and its root-only apply/rollback scenarios remain unverified. Local application follow-up changes are included in this repository update; this push does not perform a new Pi deployment.

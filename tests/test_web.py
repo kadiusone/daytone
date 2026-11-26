@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from kadius_clock.core import atomic_json, load_config
-from kadius_clock.preferences import Preferences, PreferencesConflict
+from kadius_clock.preferences import DISPLAY_FILE, Preferences, PreferencesConflict
 from kadius_clock.web import create_app, password_record, verify_password
+from kadius_clock.web_access import AccessStore
 
 BASE = Path(__file__).resolve().parents[1]
 PASSWORD = 'local-test-password-123'
@@ -32,10 +33,144 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
     async def login(self):
         response = await self.client.post('/api/login', json={'password': PASSWORD}, headers=self.headers)
         self.assertEqual(response.status, 200, await response.text())
-        cookie = response.cookies['kadius-dev']
+        cookie = response.cookies['daytone-session']
         self.assertTrue(cookie['httponly'])
         self.assertEqual(cookie['samesite'], 'Strict')
-        self.headers.update(Cookie='kadius-dev=' + cookie.value, **{'X-CSRF-Token': (await response.json())['csrf']})
+        self.headers.update(Cookie='daytone-session=' + cookie.value, **{'X-CSRF-Token': (await response.json())['csrf']})
+
+    async def anonymous_session(self):
+        response = await self.client.get('/api/session', headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        data = await response.json()
+        self.assertFalse(data['password_required'])
+        cookie = response.cookies['daytone-session']
+        self.assertFalse(cookie['secure'])
+        self.assertTrue(cookie['httponly'])
+        self.assertEqual(cookie['samesite'], 'Strict')
+        self.headers.update(Cookie='daytone-session=' + cookie.value, **{'X-CSRF-Token': data['csrf']})
+
+    async def test_password_disable_invalidates_old_session_and_keeps_csrf(self):
+        await self.login()
+        response = await self.client.put('/api/access', json={'revision': 0, 'password_required': False}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertFalse((await response.json())['password_required'])
+        response = await self.client.get('/api/stations', headers=self.headers)
+        self.assertEqual(response.status, 401)
+        await self.anonymous_session()
+        response = await self.client.get('/api/stations', headers=self.headers)
+        self.assertEqual(response.status, 200)
+        for replacement in ({'Origin': 'http://attacker.test'}, {'X-CSRF-Token': 'wrong'}):
+            response = await self.client.put('/api/access', json={'revision': 1, 'password_required': True},
+                                             headers=dict(self.headers, **replacement))
+            self.assertEqual(response.status, 403)
+        response = await self.client.post('/api/stations', json={'revision': 1, 'name': 'Anonymous station',
+                                                               'url': 'https://example.com/new-radio'}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        with patch('kadius_clock.web.ota_client.request', return_value={'accepted': True}) as worker:
+            response = await self.client.post('/api/ota/install', data=b'signed-package',
+                headers=dict(self.headers, **{'Content-Type': 'application/octet-stream'}))
+            self.assertEqual(response.status, 202)
+            worker.assert_called_once_with('install', b'signed-package')
+
+    async def test_password_can_be_reenabled_using_retained_hash(self):
+        store = AccessStore(self.temp.name, AUTH)
+        store.save({'password_required': False}, 0)
+        await self.anonymous_session()
+        response = await self.client.put('/api/access', json={'revision': 1, 'password_required': True}, headers=self.headers)
+        self.assertEqual(response.status, 200)
+        response = await self.client.get('/api/session', headers=self.headers)
+        self.assertEqual(response.status, 401)
+        response = await self.client.get('/api/stations', headers=self.headers)
+        self.assertEqual(response.status, 401)
+        await self.login()
+        self.assertTrue(store.read()['password_required'])
+
+    async def test_password_change_is_atomic_hashed_and_requires_new_login(self):
+        await self.login()
+        new_password = 'a-new-local-password-456'
+        response = await self.client.put('/api/access', json={'revision': 0, 'password_required': True,
+            'password': new_password, 'password_confirm': new_password}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertNotIn(new_password, await response.text())
+        self.assertNotIn('digest', await response.text())
+        raw = (Path(self.temp.name) / 'web-access.json').read_text()
+        self.assertNotIn(new_password, raw)
+        response = await self.client.get('/api/session', headers=self.headers)
+        self.assertEqual(response.status, 401)
+        response = await self.client.post('/api/login', json={'password': PASSWORD}, headers=self.headers)
+        self.assertEqual(response.status, 401)
+        response = await self.client.post('/api/login', json={'password': new_password}, headers=self.headers)
+        self.assertEqual(response.status, 200)
+
+    async def test_access_conflict_validation_and_write_failure_preserve_policy(self):
+        await self.login()
+        for body, expected in [({'revision': 10, 'password_required': False}, 409),
+                               ({'revision': 0, 'password_required': 'false'}, 400),
+                               ({'revision': 0, 'password_required': True, 'password': 'short', 'password_confirm': 'short'}, 400),
+                               ({'revision': 0, 'password_required': True, 'password': PASSWORD, 'password_confirm': 'different'}, 400)]:
+            response = await self.client.put('/api/access', json=body, headers=self.headers)
+            self.assertEqual(response.status, expected, await response.text())
+        with patch('kadius_clock.web_access.atomic_json', side_effect=OSError('disk full')):
+            response = await self.client.put('/api/access', json={'revision': 0, 'password_required': False}, headers=self.headers)
+            self.assertEqual(response.status, 503)
+        response = await self.client.get('/api/access', headers=self.headers)
+        self.assertEqual(response.status, 200)
+        data = await response.json()
+        self.assertTrue(data['password_required'])
+        self.assertEqual(data['revision'], 0)
+
+    async def test_disabled_policy_survives_application_restart(self):
+        AccessStore(self.temp.name, AUTH).save({'password_required': False}, 0)
+        restarted = TestClient(TestServer(create_app(self.cfg, ['kadius.test'], secure=False)))
+        await restarted.start_server()
+        try:
+            response = await restarted.get('/api/session', headers=self.headers)
+            self.assertEqual(response.status, 200)
+            self.assertFalse((await response.json())['password_required'])
+        finally:
+            await restarted.close()
+
+    async def test_invalid_policy_never_falls_back_to_password_free_access(self):
+        atomic_json(Path(self.temp.name) / 'web-access.json', {'password_required': False})
+        with self.assertRaises(ValueError):
+            create_app(self.cfg, ['kadius.test'], secure=False, auth_record=AUTH)
+
+    async def test_access_policy_change_during_password_check_rejects_login(self):
+        store = AccessStore(self.temp.name, AUTH)
+        def change_access(*_):
+            store.save({'password_required': False}, 0)
+            return True
+        with patch('kadius_clock.web.verify_password', side_effect=change_access):
+            response = await self.client.post('/api/login', json={'password': PASSWORD}, headers=self.headers)
+            self.assertEqual(response.status, 409)
+
+    def test_main_defaults_to_http_and_refuses_public_or_unspecified_bind(self):
+        import io
+        from kadius_clock.web import main
+        AccessStore(self.temp.name, AUTH).save({'password_required': False}, 0)
+        with patch('kadius_clock.web.load_config', return_value=self.cfg), \
+                patch('sys.argv', ['web', '--bind', '192.168.1.64']), \
+                patch('kadius_clock.web.web.run_app') as run:
+            main()
+            self.assertIsNone(run.call_args.kwargs['ssl_context'])
+            self.assertEqual(run.call_args.kwargs['port'], 8080)
+        for address in ('0.0.0.0', '8.8.8.8', '224.0.0.1'):
+            with self.subTest(address=address), patch('kadius_clock.web.load_config', return_value=self.cfg), \
+                    patch('sys.argv', ['web', '--bind', address]), patch('sys.stderr', io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                main()
+
+    def test_local_admin_can_initialize_explicitly_without_password(self):
+        import io
+        from kadius_clock.web import main
+        with patch('kadius_clock.web.load_config', return_value=self.cfg), \
+                patch('sys.argv', ['web', '--disable-password']), patch('sys.stdout', io.StringIO()):
+            main()
+        store = AccessStore(self.temp.name)
+        self.assertFalse(store.read()['password_required'])
+        self.assertIsNone(store.read()['password'])
+        with self.assertRaises(ValueError):
+            store.save({'password_required': True}, 1)
 
     async def test_auth_host_origin_csrf_and_logout(self):
         response = await self.client.get('/api/stations', headers=self.headers)
@@ -85,7 +220,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         await self.login()
         response = await self.client.get('/api/settings', headers=self.headers)
         before = await response.json()
-        store = Preferences(Path(self.temp.name) / 'display.json', self.cfg)
+        store = Preferences(Path(self.temp.name) / DISPLAY_FILE, self.cfg, legacy_path=Path(self.temp.name) / 'display.json')
         store.save({'saver_seconds': 120}, before['revision'])
         response = await self.client.put('/api/settings', headers=self.headers,
                                          json=dict(revision=before['revision'], night_start='23:00'))
@@ -103,6 +238,40 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                                          json=dict(revision=result['revision'], night_start='99:00'))
         self.assertEqual(response.status, 400)
         self.assertEqual(store.read(), result)
+
+    async def test_station_layout_settings_api(self):
+        atomic_json(Path(self.temp.name) / 'display.json', {'saver_seconds': 120})  # old file without station_layout
+        await self.login()
+        response = await self.client.get('/api/settings', headers=self.headers)
+        before = await response.json()
+        self.assertEqual(before['station_layout'], 'list')
+        for layout in ('list', 'tiles', 'dense'):
+            response = await self.client.put('/api/settings', headers=self.headers,
+                                             json=dict(revision=before['revision'], station_layout=layout))
+            self.assertEqual(response.status, 200, await response.text())
+            before = await response.json()
+            self.assertEqual(before['station_layout'], layout)
+        for value in ('grid', '', 3, None, True, ['list']):
+            response = await self.client.put('/api/settings', headers=self.headers,
+                                             json=dict(revision=before['revision'], station_layout=value))
+            self.assertEqual(response.status, 400, await response.text())
+        response = await self.client.get('/api/settings', headers=self.headers)
+        self.assertEqual((await response.json())['station_layout'], 'dense')
+        response = await self.client.put('/api/settings', headers=self.headers,
+                                         json=dict(revision=before['revision'] - 1, station_layout='list'))
+        self.assertEqual(response.status, 409)
+        store = Preferences(Path(self.temp.name) / DISPLAY_FILE, self.cfg, legacy_path=Path(self.temp.name) / 'display.json')
+        store.save({'station_layout': 'tiles'}, before['revision'])
+        response = await self.client.get('/api/settings', headers=self.headers)
+        refreshed = await response.json()
+        self.assertEqual(refreshed['station_layout'], 'tiles')
+        response = await self.client.put('/api/settings', headers=self.headers,
+                                         json=dict(revision=before['revision'], station_layout='dense'))
+        self.assertEqual(response.status, 409)
+        response = await self.client.put('/api/settings', headers=self.headers,
+                                         json=dict(revision=refreshed['revision'], station_layout='dense'))
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual((await response.json())['station_layout'], 'dense')
 
     async def test_request_limits_and_sanitized_status(self):
         await self.login()
@@ -147,6 +316,93 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['saver_seconds'], 300)
         self.assertEqual(result['revision'], 1)
 
+    async def test_brightness_settings_validation_and_legacy_defaults(self):
+        await self.login()
+        store = Preferences(Path(self.temp.name) / DISPLAY_FILE, self.cfg, legacy_path=Path(self.temp.name) / 'display.json')
+        atomic_json(store.path, {'saver_enabled': False, 'saver_seconds': 300})
+        self.assertEqual(store.read()['night_percent'], self.cfg['backlight']['night_percent'])
+        response = await self.client.put('/api/settings', headers=self.headers,
+                                        json=dict(revision=0, day_percent=70, night_percent=4))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(store.read()['day_percent'], 70)
+        self.assertFalse(store.read()['saver_enabled'])
+        for value in (0, 101, True, '10', 4.5):
+            response = await self.client.put('/api/settings', headers=self.headers,
+                                            json=dict(revision=1, night_percent=value))
+            self.assertEqual(response.status, 400)
+        self.assertEqual(store.read()['night_percent'], 4)
+        self.assertEqual(store.read()['revision'], 1)
+
+    async def test_saver_api_preserves_old_format_for_ota_rollback(self):
+        await self.login()
+        legacy = Path(self.temp.name) / 'display.json'
+        atomic_json(legacy, dict(revision=7, saver_enabled=True, saver_seconds=60,
+                                day_percent=63, night_percent=8))
+        original = legacy.read_bytes()
+        response = await self.client.get('/api/settings', headers=self.headers)
+        before = await response.json()
+        self.assertEqual(before['saver_day_percent'], 63)
+        self.assertEqual(before['saver_night_percent'], 8)
+        response = await self.client.put('/api/settings', headers=self.headers, json=dict(
+            revision=7, protection_enabled=True, saver_day_percent=45, saver_night_percent=3, blank_after_minutes=15))
+        self.assertEqual(response.status, 200, await response.text())
+        saved = await response.json()
+        self.assertEqual(saved['revision'], 8)
+        self.assertTrue(saved['protection_enabled'])
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertTrue((Path(self.temp.name) / DISPLAY_FILE).exists())
+        for fields in ({'protection_enabled': 'yes'}, {'blank_after_minutes': 1},
+                       {'saver_day_percent': 0}, {'saver_night_percent': True}):
+            response = await self.client.put('/api/settings', headers=self.headers, json=dict(revision=8, **fields))
+            self.assertEqual(response.status, 400)
+        response = await self.client.get('/api/settings', headers=self.headers)
+        self.assertEqual(await response.json(), saved)
+
+    async def test_ota_requires_session_origin_and_csrf_before_reading_upload(self):
+        headers = dict(self.headers, **{'Content-Type': 'application/octet-stream'})
+        response = await self.client.post('/api/ota/install', data=b'package', headers=headers)
+        self.assertEqual(response.status, 401)
+        await self.login()
+        for replacement in ({'Origin': 'http://attacker.test'}, {'X-CSRF-Token': 'wrong'}):
+            headers = dict(self.headers, **replacement, **{'Content-Type': 'application/octet-stream'})
+            response = await self.client.post('/api/ota/install', data=b'package', headers=headers)
+            self.assertEqual(response.status, 403)
+
+    async def test_ota_upload_and_rollback_use_narrow_service_protocol(self):
+        await self.login()
+        headers = dict(self.headers, **{'Content-Type': 'application/octet-stream'})
+        with patch('kadius_clock.web.ota_client.request', return_value={'accepted': True}) as worker:
+            response = await self.client.post('/api/ota/install', data=b'signed-package', headers=headers)
+            self.assertEqual(response.status, 202, await response.text())
+            worker.assert_called_once_with('install', b'signed-package')
+        with patch('kadius_clock.web.ota_client.request', return_value={'accepted': True}) as worker:
+            response = await self.client.post('/api/ota/rollback', json={'confirm': '1.1.0-old'}, headers=self.headers)
+            self.assertEqual(response.status, 202)
+            worker.assert_called_once_with('rollback', expected='1.1.0-old')
+        response = await self.client.post('/api/ota/rollback', json={}, headers=self.headers)
+        self.assertEqual(response.status, 400)
+
+    async def test_ota_size_limits_empty_upload_and_unavailable_service(self):
+        await self.login()
+        headers = dict(self.headers, **{'Content-Type': 'application/octet-stream'})
+        with patch('kadius_clock.web.ota_client.request', side_effect=OSError('absent')):
+            response = await self.client.get('/api/ota', headers=self.headers)
+            self.assertFalse((await response.json())['available'])
+            response = await self.client.post('/api/ota/install', data=b'package', headers=headers)
+            self.assertEqual(response.status, 503)
+        response = await self.client.post('/api/ota/install', data=b'', headers=headers)
+        self.assertEqual(response.status, 400)
+        with patch('kadius_clock.web.ota_client.MAX_PACKAGE', 5):
+            response = await self.client.post('/api/ota/install', data=b'123456', headers=headers)
+            self.assertEqual(response.status, 413)
+            async def chunks():
+                yield b'123'
+                yield b'456'
+            response = await self.client.post('/api/ota/install', data=chunks(), headers=headers)
+            self.assertEqual(response.status, 413)
+        response = await self.client.post('/api/stations', data=b'package', headers=headers)
+        self.assertEqual(response.status, 415)
+
     async def test_touchscreen_receives_web_settings_and_rejects_stale_save(self):
         import os
         from datetime import datetime
@@ -157,7 +413,7 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         player.start()
         ui = UI(self.cfg, player, windowed=True)
         self.addCleanup(ui.pg.quit)
-        ui.settings_path = Path(self.temp.name) / 'display.json'
+        ui.settings_path = Path(self.temp.name) / DISPLAY_FILE
         await self.login()
         response = await self.client.put('/api/settings', headers=self.headers,
             json=dict(revision=0, saver_seconds=120, night_mode='off', night_start='23:00'))
