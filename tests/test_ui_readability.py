@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kadius_clock.app import ACCENT, BG, MUTED, ON_ACCENT, PANEL, TEXT, UI
 from kadius_clock.core import load_config
@@ -34,3 +35,16 @@ class ReadabilityTests(unittest.TestCase):
             self.assertEqual(len({surface.get_size() for surface in surfaces}), 1)
             self.assertTrue(all(surface.get_bounding_rect().width <= surface.get_width()
                                 for surface in surfaces))
+        # Selected settings tabs must retain their complete navigation labels.
+        fitted = []
+        fit_text = ui.fit_text
+
+        def capture_label(value, size, width):
+            result = fit_text(value, size, width)
+            fitted.append(result)
+            return result
+
+        with patch.object(ui, 'fit_text', side_effect=capture_label):
+            for label in ('Jasność', 'Ochrona'):
+                ui.button((0, 0, 106, 48), label, 'settings_page', selected=True)
+        self.assertEqual(fitted, ['Jasność', 'Ochrona'])
