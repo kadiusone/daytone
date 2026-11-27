@@ -1,0 +1,36 @@
+import os
+import unittest
+from pathlib import Path
+
+from kadius_clock.app import ACCENT, BG, MUTED, ON_ACCENT, PANEL, TEXT, UI
+from kadius_clock.core import load_config
+from kadius_clock.player import Player
+
+
+def luminance(rgb):
+    values = [x / 255 for x in rgb]
+    values = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in values]
+    return sum(x * weight for x, weight in zip(values, (0.2126, 0.7152, 0.0722)))
+
+
+class ReadabilityTests(unittest.TestCase):
+    def test_day_text_contrast(self):
+        for foreground, background in ((TEXT, BG), (TEXT, PANEL), (MUTED, BG),
+                                       (MUTED, PANEL), (ON_ACCENT, ACCENT)):
+            with self.subTest(foreground=foreground, background=background):
+                low, high = sorted((luminance(foreground), luminance(background)))
+                self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
+
+    def test_clock_cells_do_not_shift_with_digits_or_fallback_font(self):
+        os.environ['SDL_VIDEODRIVER'] = 'dummy'
+        cfg = load_config(Path(__file__).resolve().parents[1] / 'config/clock.json')
+        player = Player(cfg, demo=True)
+        ui = UI(cfg, player, windowed=True)
+        self.addCleanup(player.close)
+        self.addCleanup(ui.pg.quit)
+        self.addCleanup(ui.station_logos.close)
+        for size in (24, 80, 116):
+            surfaces = [ui.clock_surface(time, size) for time in ('11:11', '20:08', '00:00', '88:88')]
+            self.assertEqual(len({surface.get_size() for surface in surfaces}), 1)
+            self.assertTrue(all(surface.get_bounding_rect().width <= surface.get_width()
+                                for surface in surfaces))

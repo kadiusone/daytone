@@ -19,11 +19,12 @@ from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
 
-BG = (12, 19, 24)
-PANEL = (22, 32, 38)
-TEXT = (237, 239, 224)
-MUTED = (148, 166, 170)
-ACCENT = (169, 225, 188)
+BG = (13, 21, 27)
+PANEL = (28, 40, 46)
+TEXT = (242, 244, 237)
+MUTED = (168, 187, 191)
+ACCENT = (169, 224, 194)
+ON_ACCENT = (21, 42, 36)
 AMBER = (237, 185, 115)
 
 
@@ -46,7 +47,7 @@ class UI:
         self.canvas = pygame.Surface((800, 480))
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         self.fonts = {size: pygame.font.Font(font_path if Path(font_path).exists() else None, size)
-                      for size in (14, 16, 18, 20, 24, 28, 32, 48, 70, 84, 116)}
+                      for size in (16, 18, 20, 24, 28, 32, 48, 80, 116)}
         self.buttons = []
         self.page = 0
         self.weather_details = False
@@ -90,11 +91,26 @@ class UI:
             value = self.fit_text(value, size, width)
         self.canvas.blit(font.render(value, True, color), pos)
 
+    def clock_surface(self, value, size, color=TEXT):
+        font = self.fonts[size]
+        digit_width = max(font.size(str(n))[0] for n in range(10))
+        widths = [digit_width if char.isdigit() else font.size(char)[0]
+                  for char in value]
+        surface = self.pg.Surface((sum(widths), font.get_height()), self.pg.SRCALPHA)
+        x = 0
+        for char, width in zip(value, widths):
+            glyph = font.render(char, True, color)
+            surface.blit(glyph, (x + (width - glyph.get_width()) // 2, 0))
+            x += width
+        return surface
+
     def button(self, rect, label, action, value=None, selected=False, enabled=True):
         pg = self.pg
         rect = pg.Rect(rect)
-        pg.draw.rect(self.canvas, ACCENT if selected else PANEL, rect, border_radius=12)
-        color = BG if selected else TEXT if enabled else (75, 91, 95)
+        pg.draw.rect(self.canvas, ACCENT if selected and enabled else PANEL, rect, border_radius=12)
+        color = (104, 124, 129) if not enabled else ON_ACCENT if selected else TEXT
+        if not enabled:
+            pg.draw.rect(self.canvas, (60, 77, 80), rect, width=1, border_radius=12)
         if action in ('stations', 'reorder_mode') and label == "Wróć":
             x, y = rect.center
             pg.draw.line(self.canvas, ACCENT, (x - 12, y), (x + 12, y), 3)
@@ -120,9 +136,13 @@ class UI:
                 if action in ("previous", "next"):
                     pg.draw.rect(self.canvas, color, (x + direction * 12 - 2, y - 11, 4, 22))
         else:
-            label = self.fit_text(label, 18, rect.width - 24)
+            marker = selected and action not in ('toggle', 'settings_save')
+            label = self.fit_text(label, 18, rect.width - (40 if marker else 24))
             label_surface = self.fonts[18].render(label, True, color)
-            self.canvas.blit(label_surface, label_surface.get_rect(center=rect.center))
+            label_rect = label_surface.get_rect(center=(rect.centerx + (8 if marker else 0), rect.centery))
+            if marker:
+                pg.draw.circle(self.canvas, color, (label_rect.left - 12, rect.centery), 3)
+            self.canvas.blit(label_surface, label_rect)
         if enabled:
             self.buttons.append((rect, action, value))
 
@@ -187,7 +207,7 @@ class UI:
 
     def fullscreen(self, state, now, passive=False):
         self.text(state["source"].upper(), (28, 22), 18, ACCENT)
-        self.text(now.strftime("%H:%M"), (530, 18), 24, MUTED)
+        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 24, MUTED), (530, 18))
         if not passive:
             self.button((648, 10, 124, 48), "Wróć", "fullscreen")
         self.cover((28, 72, 320, 320))
@@ -270,7 +290,7 @@ class UI:
                 self.canvas.fill((0, 0, 0))
                 self.canvas.blit(composition, self.saver_position((640, 336), tick, True))
             return
-        clock = self.fonts[116].render(now.strftime("%H:%M"), True, MUTED)
+        clock = self.clock_surface(now.strftime("%H:%M"), 116, MUTED)
         date = self.fonts[24].render(now.strftime("%d.%m.%Y"), True, (120, 136, 140))
         width, height = max(clock.get_width(), date.get_width()), clock.get_height() + 16 + date.get_height()
         x, y = self.saver_position((width, height), tick, protected)
@@ -284,7 +304,7 @@ class UI:
             self.station_order(state)
             return
         self.text("Stacje", (28, 86), 28)
-        self.text(f'Liczba stacji: {len(state["stations"])}', (28, 117), 14, MUTED)
+        self.text(f'Liczba stacji: {len(state["stations"])}', (28, 117), 16, MUTED)
         for index, (key, label, _, _) in enumerate(STATION_LAYOUTS):
             self.button((264 + index * 124, 80, 116, 48), label, "station_layout", key,
                         selected=key == self.station_layout)
@@ -311,12 +331,12 @@ class UI:
         if pages > 1:
             self.button((28, 414, 124, 48), "Wstecz", "page", -1, enabled=self.page > 0)
             self.button((648, 414, 124, 48), "Dalej", "page", 1, enabled=self.page < pages - 1)
-        self.text(f"{self.page + 1} / {pages}", (374, 400), 14, MUTED)
+        self.text(f"{self.page + 1} / {pages}", (374, 400), 16, MUTED)
 
     def station_order(self, state):
         self.station_logos.request(())
         self.text('Kolejność stacji', (28, 86), 28)
-        self.text('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.', (28, 118), 14, MUTED, 660)
+        self.text('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.', (28, 118), 16, MUTED, 660)
         self.button((708, 80, 64, 48), 'Wróć', 'reorder_mode', enabled=not state['reorder_pending'])
         records = state['stations']
         if self.reorder_pending_id and not state['reorder_pending']:
@@ -346,7 +366,7 @@ class UI:
                         enabled=self.page > 0 and not state['reorder_pending'])
             self.button((648, 414, 124, 48), 'Dalej', 'page', 1,
                         enabled=self.page < pages - 1 and not state['reorder_pending'])
-        self.text(f'{self.page + 1} / {pages}', (374, 400), 14, MUTED)
+        self.text(f'{self.page + 1} / {pages}', (374, 400), 16, MUTED)
 
     def station_card(self, rect, station, selected, playing):
         pg = self.pg
@@ -358,7 +378,7 @@ class UI:
             logo = pg.Rect(rect.x + 8, rect.y + 6, 36, 36)
             self.text(station['name'], (rect.x + 58, rect.y + 12), 20, TEXT, rect.width - 160)
             if selected:
-                self.text('GRA' if playing else 'WYBRANA', (rect.right - 98, rect.y + 17), 14,
+                self.text('GRA' if playing else 'WYBRANA', (rect.right - 98, rect.y + 17), 16,
                           ACCENT if playing else MUTED, 90)
         else:
             size = 60 if self.station_layout == 'tiles' else 32
@@ -424,7 +444,7 @@ class UI:
 
     def dashboard(self, state, now):
         pg = self.pg
-        self.text(now.strftime("%H:%M"), (24, 91), 70)
+        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 80), (24, 88))
         days = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela")
         self.text(days[now.weekday()], (28, 178), 20, TEXT, 250)
         self.text(now.strftime("%d.%m.%Y"), (28, 207), 18, MUTED)
@@ -439,9 +459,9 @@ class UI:
                           (28, 281), 16, MUTED, 250)
             else:
                 self.text("Brak danych pogodowych", (28, 257), 18, MUTED, 250)
-            self.text("Dane: Open-Meteo.com", (28, 305), 14, MUTED, 250)
+            self.text("Dane: Open-Meteo.com", (28, 305), 16, MUTED, 250)
         else:
-            self.text(self.cfg["weather"]["city"].upper(), (28, 248), 14, ACCENT, 250)
+            self.text(self.cfg["weather"]["city"].upper(), (28, 248), 16, ACCENT, 250)
             if weather:
                 self.text(f'{weather["temperature_2m"]:.0f}°', (25, 272), 48, TEXT, 100)
                 self.text(weather_description(weather["weather_code"]), (115, 285), 16, MUTED, 163)
@@ -573,7 +593,7 @@ class UI:
             if self.reorder_mode and state['reorder_pending']:
                 message = 'Zapisywanie kolejności…'
             if message:
-                self.wrapped_text(message, (168, 420), 14, 464, AMBER)
+                self.wrapped_text(message, (168, 420), 16, 464, AMBER)
             self.present()
             return
         self.station_logos.request(())
@@ -595,7 +615,7 @@ class UI:
                 self.wrapped_text(message, (380, 340), 16, 380, AMBER)
             else:
                 pg.draw.rect(self.canvas, (54, 42, 30), (28, 374, 744, 24), border_radius=4)
-                self.text(message, (36, 376), 14, AMBER, 727)
+                self.text(message, (36, 376), 16, AMBER, 727)
         self.present()
 
     def present(self):
