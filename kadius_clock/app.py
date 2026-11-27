@@ -136,13 +136,9 @@ class UI:
                 if action in ("previous", "next"):
                     pg.draw.rect(self.canvas, color, (x + direction * 12 - 2, y - 11, 4, 22))
         else:
-            marker = selected and action not in ('toggle', 'settings_save')
             label = self.fit_text(label, 18, rect.width - 24)
             label_surface = self.fonts[18].render(label, True, color)
             label_rect = label_surface.get_rect(center=rect.center)
-            if marker:
-                pg.draw.line(self.canvas, color, (rect.centerx - 12, rect.bottom - 6),
-                             (rect.centerx + 12, rect.bottom - 6), 2)
             self.canvas.blit(label_surface, label_rect)
         if enabled:
             self.buttons.append((rect, action, value))
