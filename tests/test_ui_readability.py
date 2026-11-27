@@ -36,6 +36,9 @@ class ReadabilityTests(unittest.TestCase):
             self.assertTrue(all(surface.get_bounding_rect().width <= surface.get_width()
                                 for surface in surfaces))
         # Selected settings tabs must retain their complete navigation labels.
+        review_font = Path('/tmp/daytone-review-DejaVuSans.ttf')
+        if review_font.is_file():
+            ui.fonts[18] = ui.pg.font.Font(str(review_font), 18)
         fitted = []
         fit_text = ui.fit_text
 
