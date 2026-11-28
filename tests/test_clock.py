@@ -339,6 +339,10 @@ class UITests(unittest.TestCase):
         self.assertEqual(self.ui.canvas.get_size(), (800, 480))
         self.assertIsNone(self.ui.pg.mixer.get_init())
         self.ui.touch((450, 105))
+        self.assertEqual(self.player.snapshot()["source"], "spotify")
+        self.ui.render(datetime(2026, 11, 18, 12))
+        station = next(rect for rect, action, _ in self.ui.buttons if action == "station")
+        self.ui.touch(station.center)
         self.assertEqual(self.player.snapshot()["source"], "radio")
         self.ui.render(datetime(2026, 11, 18, 12))
         self.ui.touch((690, 105))
@@ -368,6 +372,52 @@ class UITests(unittest.TestCase):
         self.assertFalse(self.ui.weather_details)
         submit.assert_not_called()
 
+    def test_dashboard_weather_freshness_changes_without_restarting_ui(self):
+        day = datetime(2026, 11, 25, 12)
+        self.ui.cfg["timezone"] = "Pacific/Honolulu"
+        self.player.update(source="spotify", state="playing")
+        weather = dict(self.player.snapshot()["weather"], temperature_2m=-7, weather_code=999, fetched_at=60)
+        threshold = 2 * self.ui.cfg["weather"]["interval"]
+
+        with patch.object(self.ui, "text", wraps=self.ui.text) as text, \
+                patch.object(self.ui, "weather_icon", wraps=self.ui.weather_icon) as icon, \
+                patch.object(self.player.weather, "update") as fetch, \
+                patch.object(self.player, "submit") as submit:
+            for data, now, expected in (({}, 60, "Pogoda niedostępna"),
+                                        (weather, 60 + threshold, None),
+                                        (weather, 61 + threshold, "Aktualizacja: 31.12 14:01"),
+                                        (dict(weather, fetched_at=61 + threshold), 61 + threshold, None)):
+                with self.subTest(expected=expected, now=now), patch("kadius_clock.app.time.time", return_value=now):
+                    self.player.update(weather=data)
+                    text.reset_mock()
+                    self.ui.render(day)
+                    labels = [call.args[0] for call in text.call_args_list]
+                    self.assertEqual("-7°" in labels, bool(data))
+                    self.assertEqual("Pogoda niedostępna" in labels, not data)
+                    self.assertEqual([label for label in labels if label.startswith("Aktualizacja:")],
+                                     [expected] if data and expected else [])
+                    self.assertEqual(icon.call_args.args[0], "Pogoda")
+            fetch.assert_not_called()
+            submit.assert_not_called()
+        self.assertEqual(self.player.snapshot()["state"], "playing")
+
+    def test_dashboard_date_and_clock_roll_over_in_configured_timezone(self):
+        from datetime import timezone
+        self.ui.cfg["timezone"] = "Pacific/Honolulu"
+        settings = self.player.snapshot()["display_settings"]
+        self.player.update(display_settings=dict(settings, night_mode="off", revision=settings["revision"] + 1))
+        # UTC is Monday in both renders. Honolulu changes from Sunday to Monday.
+        for hour, minute, time_label, date in ((9, 59, "23:59", "Niedziela, 29 listopada"),
+                                                (10, 0, "00:00", "Poniedziałek, 30 listopada")):
+            instant = datetime(2026, 11, 30, hour, minute, tzinfo=timezone.utc)
+            with patch("kadius_clock.app.datetime", wraps=datetime) as clock, \
+                    patch.object(self.ui, "clock_surface", wraps=self.ui.clock_surface) as render_clock, \
+                    patch.object(self.ui, "wrapped_text", wraps=self.ui.wrapped_text) as text:
+                clock.now.side_effect = instant.astimezone
+                self.ui.render()
+                render_clock.assert_called_once_with(time_label, 80)
+                self.assertEqual(text.call_args_list[0].args[0], date)
+
     def test_radio_has_one_toggle_and_spotify_retains_disconnect(self):
         day = datetime(2026, 11, 21, 12)
         self.player.submit("station", 0)
@@ -380,7 +430,10 @@ class UITests(unittest.TestCase):
         self.assertEqual(self.player.snapshot()["state"], "playing")
         self.player.submit("spotify")
         self.ui.render(day)
-        self.ui.touch((380, 430))
+        self.ui.touch((388, 424))  # Więcej
+        self.ui.render(day)
+        self.assertEqual(self.ui.more_open, True)
+        self.ui.touch((248, 156))  # Zatrzymaj Spotify
         self.assertEqual(self.player.snapshot()["state"], "stopped")
 
     def test_spotify_guidance_only_without_session_and_weather_warning(self):
@@ -476,6 +529,7 @@ class UITests(unittest.TestCase):
             self.ui.render(day)
             with patch.object(self.player, "submit") as submit:
                 self.ui.touch((400, 220))
+                self.ui.touch((690, 105))  # The old dashboard Spotify button is gone immediately.
                 self.ui.render(day)
                 self.assertTrue(self.ui.full_player)
                 self.player.update(title="Nowy utwór", artist="Nowy wykonawca")
@@ -485,6 +539,7 @@ class UITests(unittest.TestCase):
                     self.assertIn("Nowy utwór", labels)
                     self.assertIn("Nowy wykonawca", labels)
                 self.ui.touch((700, 30))
+                self.ui.touch((170, 420))
                 self.ui.render(day)
                 self.assertFalse(self.ui.full_player)
                 submit.assert_not_called()
@@ -499,15 +554,16 @@ class UITests(unittest.TestCase):
         self.ui.full_player = True
         day = datetime(2026, 11, 21, 12)
         self.ui.render(day)
-        self.assertEqual(self.ui.art_full.get_size(), (320, 160))
-        self.assertEqual(self.ui.art_thumbnail.get_size(), (192, 96))
+        self.assertEqual(self.ui.art_full.get_size(), (328, 164))
+        self.assertEqual(self.ui.art_passive.get_size(), (320, 160))
+        self.assertEqual(self.ui.art_thumbnail.get_size(), (200, 100))
         full = self.ui.art_full
         self.ui.render(day)
         self.assertIs(self.ui.art_full, full)
         self.ui.touch((170, 430))
         self.assertEqual(self.player.snapshot()["state"], "paused")
         self.ui.render(day)
-        self.ui.touch((675, 430))
+        self.ui.touch((748, 420))
         self.assertEqual(self.player.snapshot()["volume"], 55)
         self.ui.render(datetime(2026, 11, 21, 23))
         self.assertTrue(self.ui.night)
@@ -520,6 +576,37 @@ class UITests(unittest.TestCase):
         self.player.update(art=None, error="Błąd " * 100)
         self.ui.render(day)
         self.assertIsNone(self.ui.art_full)
+
+    def test_full_player_reuses_tint_and_clears_it_for_corrupt_or_missing_cover(self):
+        from PIL import Image
+        from kadius_clock.app import BG, MUTED, TEXT
+
+        day = datetime(2026, 11, 21, 12)
+        self.ui.full_player = True
+        self.player.update(title="Długi polski tytuł utworu " * 12, artist="Długa nazwa wykonawcy " * 16)
+        for color in ((255, 255, 255), (0, 0, 0), (255, 64, 0)):
+            with self.subTest(color=color):
+                image = io.BytesIO()
+                Image.new("RGB", (60, 120), color).save(image, format="PNG")
+                self.player.update(art=image.getvalue(), art_color=color)
+                with patch.object(self.ui, "text", wraps=self.ui.text) as text:
+                    self.ui.render(day)
+                metadata = [call.args for call in text.call_args_list
+                            if len(call.args) > 4 and call.args[2] in (36, 22)]
+                self.assertEqual([args[3] for args in metadata], [TEXT, TEXT, MUTED, MUTED])
+                self.assertTrue(all(args[1][0] + args[4] <= 800 and args[1][1] < 265 for args in metadata))
+                self.assertEqual(self.ui.art_full.get_size(), (164, 328))
+                background = self.ui.full_player_background
+                self.assertEqual(background.get_at((0, 0))[:3],
+                                 tuple(base + channel // 4 for base, channel in zip(BG, color)))
+                self.ui.render(day)
+                self.assertIs(self.ui.full_player_background, background)
+        for raw in (b"invalid cover", None):
+            self.player.update(art=raw)
+            self.ui.render(day)
+            self.assertIsNone(self.ui.art_full)
+            self.assertIsNone(self.ui.full_player_background)
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], BG)
 
     def test_saver_timeout_metadata_and_waking_touch(self):
         day = datetime(2026, 11, 21, 12)

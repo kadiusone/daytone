@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
-from .player import Player
+from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
 from .preferences import BLANK_TIMEOUTS, DISPLAY_FILE, Preferences, PreferencesConflict
 from .station_art import LogoCache, MAX_LOGOS
 
@@ -26,6 +26,12 @@ MUTED = (168, 187, 191)
 ACCENT = (169, 224, 194)
 ON_ACCENT = (21, 42, 36)
 AMBER = (237, 185, 115)
+ERROR = (242, 139, 130)
+DASHBOARD_COVER = (296, 152, 200, 200)
+FULL_PLAYER_COVER = (24, 52, 328, 328)
+WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
+MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
+          "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
 
 
 class UI:
@@ -47,8 +53,9 @@ class UI:
         self.canvas = pygame.Surface((800, 480))
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         self.fonts = {size: pygame.font.Font(font_path if Path(font_path).exists() else None, size)
-                      for size in (16, 18, 20, 24, 28, 32, 48, 80, 116)}
+                      for size in (16, 18, 20, 22, 24, 28, 32, 36, 44, 48, 80, 116)}
         self.buttons = []
+        self.transport_source = None
         self.page = 0
         self.weather_details = False
         self.station_list = False
@@ -56,6 +63,7 @@ class UI:
         self.reorder_selected = None
         self.reorder_pending_id = None
         self.full_player = False
+        self.more_open = False
         self.settings_path = None if player.demo else Path(cfg["state_dir"]) / DISPLAY_FILE
         self.preferences_document = player.snapshot()["display_settings"]
         self.display_settings = {k: self.preferences_document[k] for k in ("saver_enabled", "saver_seconds")}
@@ -63,7 +71,10 @@ class UI:
         self.settings_open = False
         self.settings_page = 0
         self.settings_draft = dict(self.preferences_document)
+        self.settings_saved = dict(self.settings_draft)
         self.settings_error = ""
+        self.settings_retry = False
+        self.settings_conflict = False
         self.saver_active = False
         self.screen_blank = False
         self.passive_since = None
@@ -78,7 +89,10 @@ class UI:
         self.last_art = None
         self.art_surface = None
         self.art_thumbnail = None
+        self.art_compact = None
         self.art_full = None
+        self.art_passive = None
+        self.full_player_background = None
         self.backlight_failed = False
         self.station_layout = self.preferences_document['station_layout']
         self.station_logos = LogoCache(enabled=not player.demo)
@@ -121,7 +135,7 @@ class UI:
             pg.draw.line(self.canvas, color, (x, y - 12), (x, y + 12), 3)
             pg.draw.lines(self.canvas, color, False,
                           ((x - 9, y + direction * 2), (x, y + direction * 12), (x + 9, y + direction * 2)), 3)
-        elif action in ("previous", "next", "toggle", "stop"):
+        elif action in ("previous", "next", "toggle", "stop") and (action != "stop" or label == "STOP"):
             x, y = rect.center
             if action == "stop" or label == "STOP":
                 pg.draw.rect(self.canvas, color, (x - 9, y - 9, 18, 18), border_radius=2)
@@ -154,12 +168,13 @@ class UI:
 
     def wrapped_text(self, value, pos, size, width, color=TEXT, lines=2):
         remaining = str(value).replace("\n", " ").strip()
+        x, y = pos
         for line in range(lines):
             if not remaining:
                 break
             if line == lines - 1 or self.fonts[size].size(remaining)[0] <= width:
-                self.text(remaining, (pos[0], pos[1] + line * (size + 6)), size, color, width)
-                break
+                self.text(remaining, (x, y), size, color, width)
+                return y + size + 6
             end = 1
             while end < len(remaining) and self.fonts[size].size(remaining[:end + 1])[0] <= width:
                 end += 1
@@ -167,13 +182,14 @@ class UI:
             boundary = remaining.rfind(" ", 0, end + 1)
             if boundary > 0:
                 end = boundary
-            self.text(remaining[:end], (pos[0], pos[1] + line * (size + 6)), size, color, width)
+            self.text(remaining[:end], (x, y), size, color, width)
+            y += size + 6
             remaining = remaining[end:].lstrip()
+        return y
 
-    def cover(self, rect):
+    def cover(self, rect, image):
         pg = self.pg
         rect = pg.Rect(rect)
-        image = self.art_full if rect.width == 320 else self.art_thumbnail
         pg.draw.rect(self.canvas, PANEL, rect, border_radius=16)
         if image:
             self.canvas.blit(image, image.get_rect(center=rect.center))
@@ -190,6 +206,27 @@ class UI:
         return self.pg.transform.smoothscale(self.art_surface,
                                              (max(1, round(width * scale)), max(1, round(height * scale))))
 
+    def refresh_art(self, raw, color):
+        pg = self.pg
+        self.art_surface = None
+        if raw:
+            try:
+                self.art_surface = pg.image.load(io.BytesIO(raw)).convert()
+            except (pg.error, ValueError):
+                logging.warning("Could not decode cover artwork")
+        self.art_thumbnail = self.scaled_cover(DASHBOARD_COVER[2])
+        self.art_compact = self.scaled_cover(168)
+        self.art_full = self.scaled_cover(FULL_PLAYER_COVER[2])
+        self.art_passive = self.scaled_cover(320)
+        self.full_player_background = None
+        if self.art_surface is not None and color is not None:
+            corners = pg.Surface((2, 2))
+            corners.fill(BG)
+            # Keep the warmest corner behind the artwork and leave the text side dark.
+            corners.set_at((0, 0), tuple(base + channel // 4 for base, channel in zip(BG, color)))
+            self.full_player_background = pg.transform.smoothscale(corners, self.canvas.get_size())
+        self.last_art = raw
+
     def track_text(self, state):
         title, artist = state["title"], state["artist"]
         if state["source"] == "spotify":
@@ -202,19 +239,104 @@ class UI:
             artist = ""
         return title, artist
 
+    def status_panel(self, rect, message, color, retry=None, busy=False):
+        pg = self.pg
+        rect = pg.Rect(rect)
+        pg.draw.rect(self.canvas, PANEL, rect, border_radius=8)
+        x, y = rect.x + 17, rect.centery
+        pg.draw.circle(self.canvas, color, (x, y), 8, 1)
+        if color == MUTED:
+            pg.draw.circle(self.canvas, color, (x, y - 4), 1)
+            pg.draw.line(self.canvas, color, (x, y - 1), (x, y + 4), 2)
+        else:
+            pg.draw.line(self.canvas, color, (x, y - 4), (x, y + 1), 2)
+            pg.draw.circle(self.canvas, color, (x, y + 4), 1)
+        width = rect.width - 46
+        if retry:
+            action, value = retry
+            self.button((rect.right - 92, y - 24, 88, 48), "Ponów", action, value, selected=True, enabled=not busy)
+            width -= 96
+        font = self.fonts[16]
+        height = font.get_height() + (22 if font.size(message)[0] > width else 0)
+        self.wrapped_text(message, (rect.x + 36, y - height // 2), 16, width, color)
+
+    def playback_notice(self, state, tick, playback_busy):
+        if state["station_play_error"]:
+            identifier = state["station_retry"]
+            if identifier is None:
+                return state["station_play_error"], ERROR, None
+            if any(s["id"] == identifier for s in state["stations"]):
+                return state["station_play_error"], ERROR, ("retry_station", identifier)
+            return "Stacja nie jest już na liście. Wybierz inną.", ERROR, None
+        if state["error"] or state["poll_error"]:
+            return state["error"] or state["poll_error"], ERROR, None
+        if playback_busy:
+            return "Przełączanie źródła…", MUTED, None
+        if state["source"] == "spotify" and (
+            not state["api"] or (state["state"] in ("playing", "paused")
+                                 and not any(transport_allowed(state, action, tick) for action in TRANSPORT_ACTIONS))
+        ):
+            return "Sterowanie z telefonu", MUTED, None
+        return None
+
+    def draw_progress(self, state, tick, x, y, width):
+        sample = state["playback_progress"]
+        if state["source"] != "spotify" or not state["api"] or sample is None:
+            return
+        position = sample.position(tick)
+        self.pg.draw.rect(self.canvas, PANEL, (x, y, width, 5), border_radius=2)
+        if position is None:
+            self.text("Pozycja nieaktualna", (x, y + 9), 16, MUTED)
+            return
+        filled = round(width * position / sample.duration_ms)
+        if filled:
+            self.pg.draw.rect(self.canvas, ACCENT, (x, y, filled, 5), border_radius=2)
+        if transport_allowed(state, "seek", tick):
+            self.pg.draw.circle(self.canvas, ACCENT, (x + filled, y + 2), 7)
+            if not (state["audio_pending"] or state["busy"] or state["stations_pending"]):
+                rect = self.pg.Rect(x, y - 22, width + 1, 48)
+                self.buttons.append((rect, "seek", (sample.item_id, sample.device_id, sample.duration_ms)))
+        minutes, seconds = divmod(position // 1000, 60)
+        self.text(f"{minutes}:{seconds:02}", (x, y + 9), 16, MUTED)
+        minutes, seconds = divmod(sample.duration_ms // 1000, 60)
+        duration = self.fonts[16].render(f"{minutes}:{seconds:02}", True, MUTED)
+        self.canvas.blit(duration, duration.get_rect(topright=(x + width, y + 9)))
+
     def fullscreen(self, state, now, passive=False):
         self.text(state["source"].upper(), (28, 22), 18, ACCENT)
         self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 24, MUTED), (530, 18))
         if not passive:
             self.button((648, 10, 124, 48), "Wróć", "fullscreen")
-        self.cover((28, 72, 320, 320))
         title, artist = self.track_text(state)
-        self.wrapped_text(title, (376, 99), 32, 396, lines=3)
-        self.wrapped_text(artist, (376, 231), 24, 396, MUTED)
-        if not passive and state["source"] == "spotify" and not state["api"]:
-            self.text("Steruj w telefonie", (376, 300), 18, MUTED, 396)
+        if passive:
+            self.cover((28, 52, 320, 320), self.art_passive)
+            self.wrapped_text(title, (376, 99), 32, 396, lines=3)
+            self.wrapped_text(artist, (376, 231), 24, 396, MUTED)
+        else:
+            self.cover(FULL_PLAYER_COVER, self.art_full)
+            artist_y = self.wrapped_text(title, (376, 122), 36, 396) + 8
+            self.wrapped_text(artist, (376, artist_y), 22, 396, MUTED)
 
-    def display_preferences(self):
+    def draw_more_menu(self, state):
+        self.station_logos.request(())
+        self.canvas.fill(BG)
+        self.text("Więcej opcji", (28, 28), 28)
+        enabled = not state["busy"] and not state.get("audio_pending")
+        self.button((28, 120, 440, 72), "Zatrzymaj Spotify", "stop", enabled=enabled)
+        self.button((28, 204, 440, 72), "Anuluj", "more_cancel")
+
+    def _draw_header_icons(self):
+        pg = self.pg
+        icon = MUTED
+        # Ekran: monitor outline with a stand.
+        self.pg.draw.rect(self.canvas, icon, (504, 20, 20, 14), 2, border_radius=1)
+        self.pg.draw.line(self.canvas, icon, (514, 34), (514, 40), 2)
+        self.pg.draw.line(self.canvas, icon, (506, 40), (522, 40), 2)
+        # Noc: crescent moon.
+        pg.draw.circle(self.canvas, icon, (663, 27), 8, 2)
+        pg.draw.circle(self.canvas, PANEL, (667, 24), 7)
+
+    def display_preferences(self, preferences_error, busy):
         self.text("Wygląd ekranu", (28, 28), 28)
         for page, label in enumerate(("Ogólne", "Jasność", "Ochrona", "Stacje")):
             self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
@@ -264,10 +386,13 @@ class UI:
             self.text(f"{self.settings_draft[key]}%", (470, y + 12), 24, ACCENT)
             self.button((588, y, 80, 48), "−", "brightness", (key, -1))
             self.button((692, y, 80, 48), "+", "brightness", (key, 1))
-        if self.settings_error:
-            self.text(self.settings_error, (28, 386), 16, AMBER, 744)
+        if self.settings_draft != self.settings_saved:
+            self.text("Niezapisane zmiany", (28, 65), 16, AMBER)
+        if self.settings_error or preferences_error:
+            self.status_panel((214, 414, 372, 56), self.settings_error or preferences_error, ERROR)
         self.button((28, 414, 174, 56), "Anuluj", "settings_cancel")
-        self.button((598, 414, 174, 56), "Zapisz", "settings_save", selected=True)
+        self.button((598, 414, 174, 56), "Ponów" if self.settings_retry else "Zapisz", "settings_save",
+                    selected=True, enabled=not self.settings_conflict and not (busy and self.settings_retry))
 
     def saver_position(self, size, tick, enabled):
         width, height = size
@@ -439,54 +564,96 @@ class UI:
                       if station['id'] == state['station_id']), 0)
         self.page = index // self.station_capacity()
 
-    def dashboard(self, state, now):
-        pg = self.pg
-        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 80), (24, 88))
-        days = ("poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela")
-        self.text(days[now.weekday()], (28, 178), 20, TEXT, 250)
-        self.text(now.strftime("%d.%m.%Y"), (28, 207), 18, MUTED)
-        weather = state["weather"]
-        stale = bool(weather) and time.time() - weather.get("fetched_at", 0) > self.cfg["weather"]["interval"] * 2
-        if self.weather_details:
-            if weather:
-                stamp = datetime.fromtimestamp(weather.get("fetched_at", 0), ZoneInfo(self.cfg["timezone"]))
-                self.text("Aktualizacja: " + stamp.strftime("%d.%m %H:%M"), (28, 257), 16,
-                          AMBER if stale else TEXT, 250)
-                self.text(f'Odcz. {weather["apparent_temperature"]:.0f}° · {weather["wind_speed_10m"]:.0f} km/h',
-                          (28, 281), 16, MUTED, 250)
-            else:
-                self.text("Brak danych pogodowych", (28, 257), 18, MUTED, 250)
-            self.text("Dane: Open-Meteo.com", (28, 305), 16, MUTED, 250)
+    def weather_icon(self, description, center):
+        draw = self.pg.draw
+        x, y = center
+        if description == "Bezchmurnie":
+            draw.circle(self.canvas, AMBER, center, 10, 2)
+            for dx, dy in ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1),
+                           (0, -1), (1, -1)):
+                draw.line(self.canvas, AMBER, (x + dx * 13, y + dy * 13),
+                          (x + dx * 17, y + dy * 17), 2)
+        elif description == "Pogoda":
+            draw.circle(self.canvas, MUTED, center, 20, 2)
+            draw.line(self.canvas, MUTED, (x - 7, y), (x + 7, y), 2)
+        elif description == "Mgła":
+            for dy in (-9, 0, 9):
+                draw.line(self.canvas, MUTED, (x - 18, y + dy), (x + 18, y + dy), 2)
         else:
-            self.text(self.cfg["weather"]["city"].upper(), (28, 248), 16, ACCENT, 250)
+            for dx, dy, radius in ((-12, 0, 9), (-3, -7, 13), (10, -2, 10), (15, 2, 7)):
+                draw.circle(self.canvas, MUTED, (x + dx, y + dy), radius)
+            draw.rect(self.canvas, MUTED, (x - 12, y - 2, 28, 11))
+            if description in ("Deszcz", "Mżawka"):
+                for dx in (-10, 0, 10):
+                    draw.line(self.canvas, ACCENT, (x + dx, y + 13), (x + dx - 3, y + 19), 2)
+            elif description == "Śnieg":
+                for dx, dy in ((-10, 15), (0, 19), (10, 15)):
+                    draw.circle(self.canvas, TEXT, (x + dx, y + dy), 2)
+            elif description == "Burza":
+                draw.lines(self.canvas, AMBER, False, ((x + 2, y + 10), (x - 3, y + 17),
+                                                       (x + 3, y + 17), (x - 2, y + 23)), 2)
+
+    def dashboard_weather(self, weather):
+        city = self.cfg["weather"]["city"]
+        stale = bool(weather) and time.time() - weather.get("fetched_at", 0) > self.cfg["weather"]["interval"] * 2
+        if weather:
+            stamp = datetime.fromtimestamp(weather.get("fetched_at", 0), ZoneInfo(self.cfg["timezone"]))
+
+        details = (24, 330, 240, 48)
+        if self.weather_details:
+            self.wrapped_text(city, (24, 219), 16, 240, ACCENT)
             if weather:
-                self.text(f'{weather["temperature_2m"]:.0f}°', (25, 272), 48, TEXT, 100)
-                self.text(weather_description(weather["weather_code"]), (115, 285), 16, MUTED, 163)
+                self.text(f'Odcz. {weather["apparent_temperature"]:.0f}° · Wiatr {weather["wind_speed_10m"]:.0f} km/h',
+                          (24, 263), 16)
+                label = "!  Nieaktualne · " if stale else "Aktualizacja: "
+                self.text(label + stamp.strftime("%d.%m %H:%M"), (24, 284), 16, AMBER if stale else MUTED)
             else:
-                self.text("Pogoda niedostępna", (28, 285), 20, MUTED, 250)
-        self.button((28, 326, 250, 48), "Wróć" if self.weather_details else
-                    "Nieaktualna pogoda · szczegóły" if stale else "Szczegóły pogody", "weather")
+                self.text("Pogoda niedostępna", (24, 269), 18)
+                self.weather_icon("Pogoda", (239, 275))
+            self.text("Dane: Open-Meteo.com", (24, 305), 16, MUTED)
+            self.button(details, "Wróć", "weather")
+            return
+
+        self.text(city, (24, 219), 16, ACCENT, 240)
+        description = weather_description(weather["weather_code"]) if weather else "Pogoda"
+        self.weather_icon(description, (239, 263))
+        if weather:
+            self.text(f'{weather["temperature_2m"]:.0f}°', (24, 237), 44)
+            self.text(description, (24, 287), 18, MUTED)
+            if stale:
+                self.text("Aktualizacja: " + stamp.strftime("%d.%m %H:%M"), (24, 308), 16, AMBER)
+        else:
+            self.text("Pogoda niedostępna", (24, 253), 18, MUTED, 188)
+        self.button(details, "!  Nieaktualna pogoda" if stale else "Szczegóły pogody", "weather")
         if stale:
-            pg.draw.rect(self.canvas, AMBER, (28, 326, 250, 48), width=2, border_radius=12)
-        pg.draw.line(self.canvas, (43, 57, 62), (294, 88), (294, 374))
-        self.button((312, 88, 224, 48), "RADIO", "station" if state["stations"] else "stations",
-                    state["station_id"] or (state["stations"][0]["id"] if state["stations"] else None),
-                    state["source"] == "radio")
-        self.button((548, 88, 224, 48), "SPOTIFY", "spotify", selected=state["source"] == "spotify")
-        self.cover((312, 156, 192, 192))
-        self.buttons.append((pg.Rect(312, 156, 192, 192), "fullscreen", None))
+            self.pg.draw.rect(self.canvas, AMBER, details, width=2, border_radius=12)
+
+    def dashboard(self, state, now, compact=False):
+        pg = self.pg
+        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 80), (24, 80))
+        date = f"{WEEKDAYS[now.weekday()]}, {now.day} {MONTHS[now.month - 1]}"
+        self.wrapped_text(date, (24, 172), 18, 240)
+        self.dashboard_weather(state["weather"])
+        pg.draw.line(self.canvas, (43, 57, 62), (276, 80), (276, 376))
+        self.button((296, 80, 234, 48), "RADIO", "stations", selected=state["source"] == "radio")
+        self.button((542, 80, 234, 48), "SPOTIFY", "spotify", selected=state["source"] == "spotify")
+        cover = pg.Rect((296, 144, 168, 168) if compact else DASHBOARD_COVER)
+        self.cover(cover, self.art_compact if compact else self.art_thumbnail)
+        self.buttons.append((cover, "fullscreen", None))
         # A visible affordance makes the cover's touch action discoverable.
-        pg.draw.rect(self.canvas, PANEL, (456, 300, 48, 48), border_radius=8)
-        for dx, dy, sx, sy in ((466, 310, 1, 1), (494, 310, -1, 1),
-                               (466, 338, 1, -1), (494, 338, -1, -1)):
-            pg.draw.lines(self.canvas, TEXT, False, ((dx, dy + sy * 8), (dx, dy), (dx + sx * 8, dy)), 2)
+        badge = pg.Rect(cover.right - 48, cover.bottom - 48, 48, 48)
+        pg.draw.rect(self.canvas, PANEL, badge, border_radius=8)
+        for x, y, sx, sy in ((badge.left + 10, badge.top + 10, 1, 1),
+                             (badge.right - 10, badge.top + 10, -1, 1),
+                             (badge.left + 10, badge.bottom - 10, 1, -1),
+                             (badge.right - 10, badge.bottom - 10, -1, -1)):
+            pg.draw.lines(self.canvas, TEXT, False, ((x, y + sy * 8), (x, y), (x + sx * 8, y)), 2)
         title, artist = self.track_text(state)
-        self.wrapped_text(title, (524, 163), 28, 248)
-        self.wrapped_text(artist, (524, 239), 18, 248, MUTED)
+        x = cover.right + 16
+        self.wrapped_text(title, (x, 145 if compact else 156), 28, 776 - x)
+        self.wrapped_text(artist, (x, 216 if compact else 233), 20, 776 - x, MUTED)
         if state["source"] == "radio":
-            self.button((524, 300, 248, 48), "Wybierz stację", "stations")
-        elif not state["api"]:
-            self.text("Steruj w telefonie", (524, 309), 16, MUTED, 248)
+            self.button((x, 268 if compact else 304, 776 - x, 48), "Wybierz stację", "stations")
 
     def render(self, now=None):
         pg = self.pg
@@ -518,8 +685,9 @@ class UI:
                 self.last_playback[1] == "playing" or playback[1] == "playing"):
             self.blank_since = tick
         self.last_playback = playback
-        blocked = (state["error"] or state["stations_error"] or state["preferences_error"] or state["busy"]
-                   or self.settings_open or self.station_list)
+        blocked = (state["error"] or state["station_play_error"] or state["poll_error"] or state["stations_error"]
+                   or state["preferences_error"] or state["busy"] or state["audio_pending"]
+                   or state["stations_pending"] or self.settings_open or self.station_list or self.more_open)
         if blocked:
             self.last_touch = tick
             self.blank_since = tick
@@ -528,10 +696,7 @@ class UI:
                                  and tick >= self.wake_until)
         raw = state["art"]
         if raw != self.last_art:
-            self.art_surface = pg.image.load(io.BytesIO(raw)).convert() if raw else None
-            self.art_thumbnail = self.scaled_cover(192)
-            self.art_full = self.scaled_cover(320)
-            self.last_art = raw
+            self.refresh_art(raw, state["art_color"])
         scheduled = is_night(now, document["night_start"], document["night_end"])
         desired = scheduled if self.night_override is None else self.night_override
         self.night_period = desired
@@ -557,7 +722,11 @@ class UI:
             if not self.backlight_failed:
                 logging.warning("Backlight unavailable; check brightness path and permissions")
                 self.backlight_failed = True
-        self.canvas.fill((0, 0, 0) if passive else BG)
+        if (self.full_player and self.full_player_background is not None
+                and not (passive or self.settings_open or self.more_open)):
+            self.canvas.blit(self.full_player_background, (0, 0))
+        else:
+            self.canvas.fill((0, 0, 0) if passive else BG)
         self.buttons = []
         if passive:
             self.station_logos.request(())
@@ -565,54 +734,74 @@ class UI:
                 self.render_saver(state, now, tick, document["protection_enabled"])
             self.present()
             return
+        busy = state["busy"] or state["audio_pending"] or state["stations_pending"]
         if self.settings_open:
             self.station_logos.request(())
-            self.display_preferences()
+            self.display_preferences(state["preferences_error"], busy)
             self.wifi_indicator(state, (284, 40))
             self.present()
             return
+        if self.more_open:
+            self.draw_more_menu(state)
+            self.wifi_indicator(state, (740, 40))
+            self.present()
+            return
+        playback_busy = state["busy"] or (state["audio_pending"] and not state["quiet_audio_pending"])
+        notice = self.playback_notice(state, tick, playback_busy)
+        if not self.full_player and (not notice or notice[1] == MUTED):
+            if state["stations_error"]:
+                notice = state["stations_error"], ERROR, ("retry_stations", None)
+            elif self.settings_error:
+                notice = self.settings_error, ERROR, None
         self.wifi_indicator(state)
         if self.full_player:
             self.fullscreen(state, now)
         else:
             self.text("D A Y T O N E", (28, 18), 20, ACCENT)
             self.button((492, 10, 144, 48), "Ekran", "settings")
-            mode = "Noc: auto" if self.night_override is None else "Noc: wł." if self.night_override else "Noc: wył."
+            mode = "Auto" if self.night_override is None else "Wł." if self.night_override else "Wył."
             self.button((648, 10, 124, 48), mode, "night")
+            self._draw_header_icons()
             pg.draw.line(self.canvas, (43, 57, 62), (28, 68), (772, 68))
             if self.station_list:
                 self.stations(state)
             else:
-                self.dashboard(state, now)
+                self.dashboard(state, now, compact=bool(notice))
         if self.station_list and not self.full_player:
-            message = (state['reorder_error'] if self.reorder_mode else '') or (state['error'] or state['stations_error'] or state['preferences_error']
-                       or self.settings_error or ('Przełączanie…' if state['busy'] else ''))
-            if self.reorder_mode and state['reorder_pending']:
-                message = 'Zapisywanie kolejności…'
-            if message:
-                self.wrapped_text(message, (168, 420), 16, 464, AMBER)
+            if self.reorder_mode and state["reorder_pending"]:
+                self.status_panel((156, 414, 488, 56), "Zapisywanie kolejności…", MUTED)
+            elif self.reorder_mode and state["reorder_error"]:
+                self.status_panel((156, 414, 488, 56), state["reorder_error"], ERROR)
+            elif state["stations_error"]:
+                self.status_panel((156, 414, 488, 56), state["stations_error"], ERROR,
+                                  ("retry_stations", None), busy or state["reorder_pending"])
+            elif notice and (notice[1] == ERROR or busy):
+                self.status_panel((156, 414, 488, 56), *notice, busy=busy)
             self.present()
             return
         self.station_logos.request(())
-        controls = bool(state["stations"]) if state["source"] == "radio" else state["api"]
-        self.button((28, 402, 68, 56), "|<", "previous", enabled=controls)
-        self.button((108, 402, 140, 56), "PAUZA" if state["state"] == "playing" and state["source"] == "spotify"
-                    else "STOP" if state["state"] == "playing" else "GRAJ", "toggle", selected=True, enabled=controls)
-        self.button((260, 402, 68, 56), ">|", "next", enabled=controls)
+        if self.full_player:
+            self.draw_progress(state, tick, 376, 291, 396)
+        elif notice:
+            self.draw_progress(state, tick, 480, 278, 296)
+        else:
+            self.draw_progress(state, tick, 512, 294, 264)
+        self.transport_source = state["source"]
+        available = {action for action in TRANSPORT_ACTIONS
+                     if not playback_busy and not state["stations_pending"] and transport_allowed(state, action, tick)}
+        self.button((24, 388, 80, 72), "|<", "previous", enabled="previous" in available)
+        self.button((136, 388, 80, 72), "PAUZA" if state["state"] == "playing" and state["source"] == "spotify"
+                    else "STOP" if state["state"] == "playing" else "GRAJ", "toggle", selected=True, enabled="toggle" in available)
+        self.button((248, 388, 80, 72), ">|", "next", enabled="next" in available)
         if state["source"] == "spotify":
-            self.button((340, 402, 94, 56), "STOP", "stop")
-        self.button((494, 402, 62, 56), "−", "volume", -5, enabled=controls)
-        self.text(f'{state["volume"]}%', (571, 418), 20, TEXT)
-        self.button((644, 402, 62, 56), "+", "volume", 5, enabled=controls)
-        if state["error"] or state["stations_error"] or state["preferences_error"] or self.settings_error or state["busy"]:
-            message = (state["error"] or state["stations_error"] or state["preferences_error"]
-                       or self.settings_error or "Przełączanie…")
-            if self.full_player:
-                pg.draw.rect(self.canvas, (54, 42, 30), (368, 332, 404, 60), border_radius=8)
-                self.wrapped_text(message, (380, 340), 16, 380, AMBER)
-            else:
-                pg.draw.rect(self.canvas, (54, 42, 30), (28, 374, 744, 24), border_radius=4)
-                self.text(message, (36, 376), 16, AMBER, 727)
+            self.button((344, 400, 88, 48), "Więcej", "more")
+        self.button((448, 392, 56, 56), "−", "volume", -5, enabled="volume" in available)
+        volume = self.fonts[20].render(f'{state["volume"]}%', True, TEXT)
+        self.canvas.blit(volume, volume.get_rect(center=(612, 420)))
+        self.button((720, 392, 56, 56), "+", "volume", 5, enabled="volume" in available)
+        if notice:
+            rect = (368, 322, 404, 54) if self.full_player else (296, 322, 480, 54)
+            self.status_panel(rect, *notice, busy=busy)
         self.present()
 
     def present(self):
@@ -674,13 +863,19 @@ class UI:
                 elif action == "station_layout":
                     if value != self.station_layout:
                         self.save_preferences({'station_layout': value}, self.preferences_document['revision'])
+                elif action in ("retry_station", "retry_stations"):
+                    self.buttons = [(r, a, v) for r, a, v in self.buttons if a != action]
+                    self.player.submit(action, value)
                 elif action == "weather":
                     self.weather_details = not self.weather_details
                 elif action == "fullscreen":
                     self.full_player = not self.full_player
+                    self.buttons = []
                 elif action == "settings":
                     self.settings_draft = dict(self.preferences_document)
+                    self.settings_saved = dict(self.settings_draft)
                     self.settings_error = ""
+                    self.settings_retry = self.settings_conflict = False
                     self.settings_open = True
                     self.settings_page = 0
                     self.settings_revision = self.preferences_document["revision"]
@@ -701,15 +896,44 @@ class UI:
                     self.settings_draft[key] = max(1, min(100, self.settings_draft[key] + delta))
                 elif action == "settings_cancel":
                     self.settings_open = False
+                    self.settings_error = ""
+                    self.settings_retry = self.settings_conflict = False
                 elif action == "settings_save":
+                    if not self.settings_open or self.settings_conflict:
+                        break
+                    if self.settings_retry:
+                        state = self.player.snapshot()
+                        if state["busy"] or state["audio_pending"] or state["stations_pending"]:
+                            break
+                    self.buttons = [(r, a, v) for r, a, v in self.buttons if a != "settings_save"]
                     if self.save_preferences({k: v for k, v in self.settings_draft.items() if k != "revision"}, self.settings_revision):
                         self.display_settings = {k: self.settings_draft[k] for k in ("saver_enabled", "saver_seconds")}
                         self.settings_open = False
                         self.saver_active = False
                 else:
-                    if action == "station":
-                        self.station_list = False
-                    self.player.submit(action, value)
+                    if action == "more":
+                        self.more_open = True
+                    elif action == "more_cancel":
+                        self.more_open = False
+                    else:
+                        if action in AUDIO_ACTIONS:
+                            live = self.player.snapshot()
+                            if (live["busy"] or live["audio_pending"] or live["stations_pending"]
+                                    or (action in TRANSPORT_ACTIONS and live["source"] != self.transport_source)
+                                    or not transport_allowed(live, action, tick)):
+                                break  # Playback or capabilities can change between render and touch.
+                        if action == "seek":
+                            item, device, duration = value
+                            sample = live["playback_progress"]
+                            if (sample.item_id, sample.device_id, sample.duration_ms) != value:
+                                break
+                            target = round((position[0] - rect.x) * duration / (rect.width - 1))
+                            value = (item, device, duration, min(duration - 1, target))
+                        if action == "station":
+                            self.station_list = False
+                        if action == 'stop':
+                            self.more_open = False
+                        self.player.submit(action, value)
                 break
 
     def save_preferences(self, fields, revision):
@@ -721,12 +945,19 @@ class UI:
                                        legacy_path=Path(self.cfg["state_dir"]) / "display.json").save(fields, revision)
         except PreferencesConflict:
             self.settings_error = "Ustawienia zmieniono w panelu. Otwórz je ponownie."
-        except (OSError, ValueError):
-            self.settings_error = "Nie zapisano ustawień. Spróbuj ponownie."
+            self.settings_retry = False
+            self.settings_conflict = True
+        except OSError:
+            self.settings_error = "Nie zapisano ustawień."
+            self.settings_retry = self.settings_open
+        except ValueError:
+            self.settings_error = "Ustawienia są nieprawidłowe. Sprawdź wartości."
+            self.settings_retry = False
         else:
             self.preferences_document = document
             self.player.update(display_settings=document)
             self.settings_error = ""
+            self.settings_retry = self.settings_conflict = False
             return True
         return False
 

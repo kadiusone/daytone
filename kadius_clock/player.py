@@ -5,16 +5,83 @@ import queue
 import subprocess
 import threading
 import time
+from typing import NamedTuple
 from pathlib import Path
 
 from .core import atomic_json, http_url, read_json
 from .preferences import DISPLAY_FILE, Preferences, defaults
 from .mpd import MPD
 from .net import Weather, fetch
-from .spotify import Spotify
+from .spotify import Spotify, SpotifyError, web_playback_commands
 from .stations import StationStore, StationConflict, seed_stations
 
 log = logging.getLogger(__name__)
+AUDIO_ACTIONS = frozenset(('station', 'spotify', 'toggle', 'stop', 'next', 'previous', 'volume', 'seek'))
+TRANSPORT_ACTIONS = frozenset(("toggle", "next", "previous", "volume"))
+SPOTIFY_COMMANDS = frozenset(("play", "pause", "next", "previous", "volume", "seek"))
+PLAYBACK_FRESH_SECONDS = 15
+EMPTY_SPOTIFY_SAMPLE = dict(playback_progress=None, spotify_commands=frozenset(), spotify_sampled_at=None)
+
+
+def transport_allowed(state, action, now):
+    if action == "seek":
+        sample = state["playback_progress"]
+        return (state["source"] == "spotify" and state["api"] and "seek" in state["spotify_commands"]
+                and sample is not None and sample.position(now) is not None)
+    if action not in TRANSPORT_ACTIONS:
+        return True
+    if state["source"] == "radio":
+        return bool(state["stations"])
+    sampled = state["spotify_sampled_at"]
+    if not state["api"] or (sampled is not None and not 0 <= now - sampled <= PLAYBACK_FRESH_SECONDS):
+        return False
+    if action == "toggle":
+        action = "pause" if state["state"] == "playing" else "play"
+    return action in state["spotify_commands"]
+
+
+def media_id(value):
+    return value.rsplit(":", 1)[-1] if isinstance(value, str) and value else ""
+
+
+class PlaybackProgress(NamedTuple):
+    item_id: str
+    device_id: str
+    progress_ms: int
+    duration_ms: int
+    playing: bool
+    sampled_at: float
+    speed: float = 1.0
+
+    def position(self, now):
+        age = now - self.sampled_at
+        if not 0 <= age <= PLAYBACK_FRESH_SECONDS:
+            return None
+        elapsed = age * 1000 * self.speed if self.playing else 0
+        return int(min(self.duration_ms, max(0, self.progress_ms + elapsed)))
+
+
+def playback_progress(playback, item, device, sampled_at):
+    progress = playback.get("progress_ms")
+    duration = item.get("duration_ms")
+    identity = media_id(item.get("uri") or item.get("id"))
+    device_id = device.get("id")
+    playing = playback.get("is_playing")
+    if (type(progress) is not int or progress < 0 or type(duration) is not int or not 0 < duration < 2**53
+            or not identity or not isinstance(device_id, str) or not device_id or type(playing) is not bool
+            or device.get("is_active") is not True):
+        return None
+    progress = min(progress, duration)
+    speed = 1.0
+    if "position_timestamp_ms" in playback and playing:
+        anchor = playback["position_timestamp_ms"]
+        speed = playback.get("position_speed")
+        wall_ms = time.time() * 1000
+        if type(anchor) is not int or not 0 < anchor <= wall_ms or speed is None:
+            return None
+        # Soloist reports the anchor, not the current value at polling time.
+        progress = int(min(duration, progress + (wall_ms - anchor) * speed))
+    return PlaybackProgress(identity, device_id, progress, duration, playing, sampled_at, speed)
 
 
 def service(action, unit="raspotify.service"):
@@ -49,12 +116,16 @@ class Player:
             except (OSError, ValueError):
                 station_error = "Nie można odczytać listy stacji. Zachowano konfigurację."
         self.data = {"source": "spotify", "state": "stopped", "title": "Wybierz Daytone w Spotify",
-                     "artist": "Spotify Connect • Premium", "cover_url": "", "art": None,
+                     "artist": "Spotify Connect • Premium", "cover_url": "", "art": None, "art_color": None,
                      "station": 0 if stations else None, "stations": stations, "stations_error": station_error,
-                     "volume": 50, "error": "", "weather": {},
-                     "api": self.spotify.configured or demo, "busy": False,
-                     "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
+                     "volume": 50, "error": "", "poll_error": "", "weather": {},
+                     "station_play_error": "", "station_retry": None, "stations_pending": False,
+                     "api": self.spotify.configured or demo, "busy": False, "audio_pending": False,
+                     "quiet_audio_pending": False, "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
                      "wifi": {"state": "unknown", "signal": None}}
+        self.data.update(EMPTY_SPOTIFY_SAMPLE)
+        if demo:
+            self.data["spotify_commands"] = SPOTIFY_COMMANDS
         self.preferences = Preferences(Path(cfg["state_dir"]) / DISPLAY_FILE, cfg,
                                        legacy_path=Path(cfg["state_dir"]) / "display.json")
         self.data["display_settings"] = defaults(cfg)
@@ -66,7 +137,9 @@ class Player:
         self.threads = []
         self.next_api = 0
         self.started_at = 0  # /run is cleared on boot; an active session survives UI restart.
+        self.last_connect_event = None
         self.connect_enabled = True
+        self.error_action = None
 
     def snapshot(self):
         with self.lock:
@@ -148,7 +221,11 @@ class Player:
     def update(self, **kwargs):
         with self.lock:
             if "cover_url" in kwargs and kwargs["cover_url"] != self.data["cover_url"]:
-                self.data["art"] = None
+                self.data.update(art=None, art_color=None)
+            if "source" in kwargs and kwargs["source"] != self.data["source"]:
+                self.data.update(EMPTY_SPOTIFY_SAMPLE)
+                if self.demo:
+                    self.data["spotify_commands"] = SPOTIFY_COMMANDS
             self.data.update(kwargs)
 
     def start(self):
@@ -185,31 +262,71 @@ class Player:
             if self.demo:
                 self.reorder_stations(*value)
                 return
-        if action == "station":
+        retry_station = action == "retry_station"
+        if action == "retry_stations":
+            with self.lock:
+                if (not self.data["stations_error"] or self.data["stations_pending"]
+                        or self.data["busy"] or self.data["audio_pending"] or self.data["reorder_pending"]):
+                    return
+                self.data["stations_pending"] = True
+            if self.demo:
+                self.update(stations_error="", stations_pending=False)
+                return
+        if action == "station" or retry_station:
             try:
                 state = self.snapshot()
                 value = state["stations"][self.station_index(value, state)]["id"]
-            except ValueError as exc:
-                self.update(error=str(exc))
+            except ValueError:
+                if not retry_station:
+                    self.update(station_play_error="Stacja nie istnieje. Wybierz inną.", station_retry=None)
                 return
         if self.demo:
+            if not transport_allowed(self.snapshot(), action, time.monotonic()):
+                return
+            if retry_station:
+                state = self.snapshot()
+                if value != state["station_retry"] or state["busy"] or state["audio_pending"]:
+                    return
+                action = "station"
             if action == "station":
                 state = self.snapshot()
                 index = self.station_index(value, state)
                 station = state["stations"][index]
-                self.update(source="radio", station=index, title=station["name"], artist="Radio internetowe", state="playing")
+                self.update(source="radio", station=index, title=station["name"], artist="Radio internetowe",
+                            state="playing", station_play_error="", station_retry=None)
             elif action == "spotify":
                 self.update(source="spotify", title="A moment of calm", artist="Daytone / demo interfejsu")
             elif action == "toggle":
                 self.update(state="paused" if self.snapshot()["state"] == "playing" else "playing")
+            elif action == "seek":
+                sample = self.snapshot()["playback_progress"]
+                position = self.seek_position(sample, value)
+                if position is not None:
+                    self.update(playback_progress=sample._replace(progress_ms=position, sampled_at=time.monotonic()))
             elif action == "volume":
                 self.update(volume=max(0, min(100, self.snapshot()["volume"] + value)))
             elif action == "stop":
-                self.update(state="stopped")
+                self.update(state="stopped", playback_progress=None)
             return
+        if action in AUDIO_ACTIONS or retry_station:
+            with self.lock:
+                if (self.data["audio_pending"] or self.data["busy"] or self.data["stations_pending"]
+                        or (self.data["source"] == "spotify" and not transport_allowed(self.data, action, time.monotonic()))):
+                    return
+                if retry_station and (value != self.data["station_retry"]
+                                      or not any(s["id"] == value for s in self.data["stations"])):
+                    return
+                self.data.update(audio_pending=True, quiet_audio_pending=action in ("volume", "seek"))
+                if retry_station:
+                    action = "station"
         try:
             self.commands.put_nowait((action, value))
         except queue.Full:
+            if action == "retry_stations":
+                self.update(stations_pending=False)
+                return
+            if action in AUDIO_ACTIONS:
+                self.update(audio_pending=False, quiet_audio_pending=False)
             if action == 'reorder':
                 self.update(reorder_pending=False, reorder_error='Poczekaj na wykonanie poleceń')
                 return
@@ -248,27 +365,48 @@ class Player:
         finally:
             self.update(reorder_pending=False)
 
+    @staticmethod
+    def seek_position(sample, target):
+        item, device, duration, position = target
+        if ((item, device, duration) == (sample.item_id, sample.device_id, sample.duration_ms)
+                and type(position) is int and 0 <= position < duration):
+            return position
+        return None
+
     def execute(self, action, value=None):
         if action == 'reorder':
             self.reorder_stations(*value)
             return
         state = self.snapshot()
+        tick = time.monotonic()
+        if state["source"] == "spotify" and not transport_allowed(state, action, tick):
+            return False
         if action == "station":
-            index = self.station_index(value, state)
+            try:
+                index = self.station_index(value, state)
+            except ValueError:
+                self.update(station_play_error="Stacja nie istnieje. Wybierz inną.", station_retry=None)
+                raise
             station = state["stations"][index]
-            self.source_service("stop")  # Never play radio if Spotify could not be stopped.
-            self.connect_enabled = False
-            self.update(source="radio", station=index, state="stopped", title=station["name"],
-                        artist="Radio internetowe", cover_url=station.get("cover", ""))
-            self.mpd.station(station["url"], state["volume"])
-            self.update(state="playing")
+            try:
+                self.source_service("stop")  # Never play radio if Spotify could not be stopped.
+                self.connect_enabled = False
+                self.update(source="radio", station=index, state="stopped", title=station["name"],
+                            artist="Radio internetowe", cover_url=station.get("cover", ""))
+                self.mpd.station(station["url"], state["volume"])
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                self.update(station_play_error="Nie udało się połączyć ze stacją.", station_retry=station["id"])
+                raise
+            self.update(state="playing", station_play_error="", station_retry=None, poll_error="")
         elif action == "spotify":
             self.mpd.commands(("stop",))
             self.started_at = time.time()
+            self.last_connect_event = None
             self.source_service("start")
             self.connect_enabled = True
             self.update(source="spotify", state="stopped", title="Wybierz Daytone w Spotify",
-                        artist="Spotify Connect • Premium", cover_url="")
+                        artist="Spotify Connect • Premium", cover_url="", station_play_error="", station_retry=None, poll_error="",
+                        **EMPTY_SPOTIFY_SAMPLE)
             self.next_api = 0
         elif action == "stop":
             if state["source"] == "radio":
@@ -276,7 +414,7 @@ class Player:
             else:
                 self.source_service("stop")  # Spotify button re-enables discovery.
                 self.connect_enabled = False
-            self.update(state="stopped", title="Odtwarzanie zatrzymane", cover_url="")
+            self.update(state="stopped", title="Odtwarzanie zatrzymane", cover_url="", **EMPTY_SPOTIFY_SAMPLE)
         elif action == "toggle":
             if state["source"] == "radio":
                 # Live streams have no meaningful pause/seek: stop and reconnect.
@@ -286,7 +424,9 @@ class Player:
                     # Reload the selected URL: it may have been edited since STOP.
                     self.execute("station", state["station_id"] or (0 if state["stations"] else None))
             else:
-                self.spotify.control("pause" if state["state"] == "playing" else "play")
+                pause = state["state"] == "playing"
+                self.spotify.control("pause" if pause else "play")
+                self.update(playback_progress=self.frozen_progress(state["playback_progress"]) if pause else None)
         elif action in ("next", "previous"):
             if state["source"] == "radio":
                 offset = 1 if action == "next" else -1
@@ -296,6 +436,22 @@ class Player:
                 self.execute("station", state["stations"][index]["id"])
             else:
                 self.spotify.control(action)
+                self.update(playback_progress=None)
+        elif action == "seek":
+            if not transport_allowed(state, action, tick) or self.seek_position(state["playback_progress"], value) is None:
+                return False
+            playback = self.spotify.playback()
+            if not playback:
+                return False
+            self.update_spotify_playback(playback)
+            fresh = self.snapshot()
+            if not transport_allowed(fresh, action, time.monotonic()):
+                return False
+            position = self.seek_position(fresh["playback_progress"], value)
+            if position is None:
+                return False
+            self.spotify.control("seek", position)
+            self.next_api = 0
         elif action == "volume":
             volume = max(0, min(100, state["volume"] + value))
             if state["source"] == "radio":
@@ -306,14 +462,19 @@ class Player:
         else:
             raise ValueError("Nieznane polecenie")
 
+    @staticmethod
+    def frozen_progress(sample):
+        position = sample.position(time.monotonic()) if sample else None
+        return sample._replace(progress_ms=position, playing=False) if position is not None else None
+
     def poll(self):
         state = self.snapshot()
         if state["source"] == "radio":
             if state["station_id"] is None:
+                self.update(poll_error="")
                 return
             status, song = self.mpd.status()
-            if status.get("error"):
-                self.update(error="MPD: " + status["error"])
+            self.update(poll_error="Nie można odtworzyć radia." if status.get("error") else "")
             station = state["stations"][state["station"]]
             self.update(state="playing" if status.get("state") == "play" else "stopped",
                         title=song.get("title") or station["name"],
@@ -321,61 +482,128 @@ class Player:
                         volume=int(status.get("volume", state["volume"])))
             return
         if not self.connect_enabled:
+            self.update(poll_error="")
             return
         event = {} if self.use_soloist else read_json(self.cfg["spotify_events"], {})
-        # Ignore events left by the previous service invocation.
-        if event and event.get("updated_at", 0) >= self.started_at:
-            self.update(state=event.get("state", "stopped"),
-                        title=event.get("title") or "Wybierz Daytone w Spotify",
-                        artist=event.get("artist") or "Spotify Connect • Premium",
-                        cover_url=event.get("cover", ""), volume=event.get("volume", state["volume"]))
-        if self.spotify.configured and time.monotonic() >= self.next_api:
+        stamp = event.get("updated_at", 0)
+        # Apply each local event once. An older file must not overwrite a newer API snapshot.
+        if event and stamp >= self.started_at and stamp != self.last_connect_event:
+            self.last_connect_event = stamp
+            event_state = event.get("state", "stopped")
+            sample = state["playback_progress"]
+            fields = dict(state=event_state, title=event.get("title") or "Wybierz Daytone w Spotify",
+                          artist=event.get("artist") or "Spotify Connect • Premium",
+                          cover_url=event.get("cover", ""), volume=event.get("volume", state["volume"]))
+            event_item = media_id(event.get("track_id"))
+            if (event_state in ("stopped", "unavailable", "session_disconnected")
+                    or (sample and event.get("event") == "track_changed" and event_item != sample.item_id)):
+                fields.update(EMPTY_SPOTIFY_SAMPLE)
+            elif sample and event_state == "paused" and sample.playing:
+                fields["playback_progress"] = self.frozen_progress(sample)
+            elif sample and event_state == "playing" and not sample.playing:
+                fields["playback_progress"] = None
+            self.update(**fields)
+        configured = self.spotify.configured
+        if not configured and state["api"]:
+            self.update(api=False, **EMPTY_SPOTIFY_SAMPLE)
+        elif configured and not state["api"]:
+            self.update(api=True)
+        if configured and time.monotonic() >= self.next_api:
             self.next_api = time.monotonic() + 5
             playback = self.spotify.playback()
             if playback:
-                item = playback.get("item") or {}
-                images = (item.get("album") or {}).get("images") or item.get("images") or []
-                self.update(state="playing" if playback.get("is_playing") else "paused",
-                            title=item.get("name", "Spotify"),
-                            artist=", ".join(a["name"] for a in item.get("artists", [])) or
-                                   (item.get("show") or {}).get("name", "Spotify"),
-                            cover_url=images[-1]["url"] if images else "",
-                            volume=(playback.get("device") or {}).get("volume_percent") or 0, error="")
+                self.update_spotify_playback(playback)
+            else:
+                self.update(**EMPTY_SPOTIFY_SAMPLE)
+            self.update(poll_error="")
+            if self.error_action is None:
+                self.update(error="")
+
+    def update_spotify_playback(self, playback):
+        item = playback.get("item")
+        item = item if isinstance(item, dict) else {}
+        device = playback.get("device")
+        device = device if isinstance(device, dict) else {}
+        album = item.get("album")
+        images = (album.get("images") if isinstance(album, dict) else None) or item.get("images")
+        image = images[-1] if isinstance(images, list) and images else None
+        artists = item.get("artists")
+        artists = artists if isinstance(artists, list) else []
+        names = [a["name"] for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
+        show = item.get("show")
+        fields = dict(state="playing" if playback.get("is_playing") is True else "paused",
+                      title=item.get("name") or "Spotify",
+                      artist=", ".join(names) or (show.get("name") if isinstance(show, dict) else None) or "Spotify",
+                      cover_url=image.get("url", "") if isinstance(image, dict) else "")
+        volume = device.get("volume_percent")
+        if type(volume) is int and 0 <= volume <= 100:
+            fields["volume"] = volume
+        tick = time.monotonic()
+        commands = playback.get("commands", frozenset()) if self.use_soloist else web_playback_commands(playback)
+        self.update(**fields, playback_progress=playback_progress(playback, item, device, tick),
+                    spotify_commands=commands, spotify_sampled_at=tick)
 
     def run(self):
         # Restarting UI does not interrupt an active Connect session.
         while not self.stopping.is_set():
             try:
-                try:
-                    action, value = self.commands.get(timeout=1)
-                except queue.Empty:
-                    action = None
+                action, value = self.commands.get(timeout=1)
+            except queue.Empty:
+                action, value = None, None
+            try:
                 self.refresh_preferences()
+                action_blocked = False
                 try:
                     self.refresh_stations()
                 except (OSError, ValueError, RuntimeError):
-                    self.update(stations_error="Nie odświeżono listy stacji. Sprawdź plik lub zatrzymanie radia.")
-                    if action == "station" or (self.snapshot()["source"] == "radio" and action in ("next", "previous", "toggle")):
-                        action = None
-                if action:
-                    self.update(busy=True, error="")
-                    self.execute(action, value)
-                self.poll()
+                    self.update(stations_error="Nie odczytano listy stacji. Zachowano poprzednią.")
+                    action_blocked = action == "station" or (self.snapshot()["source"] == "radio"
+                                                              and action in ("next", "previous", "toggle"))
+                if action and action != "retry_stations" and not action_blocked:
+                    if action not in ("volume", "seek"):
+                        self.update(busy=True)
+                    state = self.snapshot()
+                    starts_radio = action == "station" or (state["source"] == "radio" and state["stations"]
+                        and (action in ("previous", "next") or (action == "toggle" and state["state"] != "playing")))
+                    try:
+                        executed = self.execute(action, value)
+                    except Exception as exc:
+                        log.warning("Player command failed: %s", type(exc).__name__)
+                        if state["source"] == "spotify" and action in TRANSPORT_ACTIONS:
+                            self.update(spotify_commands=frozenset())
+                        if not (starts_radio and self.snapshot()["station_play_error"]):
+                            self.error_action = action
+                            self.update(error=str(exc) if isinstance(exc, SpotifyError) else "Nie wykonano polecenia audio.")
+                    else:
+                        if executed is not False and self.error_action == action:
+                            self.error_action = None
+                            self.update(error="")
+                try:
+                    self.poll()
+                except Exception as exc:
+                    # Never expose raw provider responses or URLs.
+                    log.warning("Player status failed: %s", type(exc).__name__)
+                    if self.snapshot()["source"] == "spotify":
+                        self.update(spotify_commands=frozenset())
+                    self.update(poll_error=str(exc) if isinstance(exc, SpotifyError) else "Nie odczytano stanu odtwarzania.")
+                    self.stopping.wait(1)
             except Exception as exc:
-                # Keep the clock alive after MPD/network/service failures. Never log token responses.
-                log.warning("Player operation failed: %s", type(exc).__name__)
-                message = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else "Błąd połączenia / usługi audio"
-                self.update(error=message[:160])
+                log.warning("Player update failed: %s", type(exc).__name__)
+                self.update(poll_error="Nie odświeżono stanu odtwarzacza.")
                 self.stopping.wait(1)
             finally:
+                if action in AUDIO_ACTIONS:
+                    self.update(audio_pending=False, quiet_audio_pending=False)
+                elif action == "retry_stations":
+                    self.update(stations_pending=False)
                 self.update(busy=False)
                 self.publish_status()
 
     def resources(self):
         from PIL import Image, ImageOps
         self.update(weather=self.weather.value)
-        next_weather, previous_cover = 0, None
-        next_cover_retry = 0
+        next_weather = 0
+        failed_cover, next_cover_retry = None, 0
         while not self.stopping.is_set():
             if time.monotonic() >= next_weather:
                 next_weather = time.monotonic() + self.cfg["weather"]["interval"]
@@ -384,23 +612,27 @@ class Player:
                 except Exception as exc:
                     log.warning("Weather unavailable: %s", type(exc).__name__)
                     next_weather = time.monotonic() + 60
-            cover = self.snapshot()["cover_url"]
-            if cover != previous_cover and time.monotonic() >= next_cover_retry:
-                self.update(art=None)
+            state = self.snapshot()
+            cover = state["cover_url"]
+            if cover and state["art"] is None and (cover != failed_cover or time.monotonic() >= next_cover_retry):
                 try:
-                    if cover:
-                        http_url(cover, https_only=True)
-                        raw = fetch(cover, limit=4 * 1024 * 1024)
-                        with Image.open(io.BytesIO(raw)) as img:
-                            if img.width * img.height > 4_000_000:
-                                raise ValueError("Cover dimensions too large")
-                            thumbnail = ImageOps.contain(img.convert("RGB"), (384, 384))
-                            output = io.BytesIO()
-                            thumbnail.save(output, format="PNG")
-                        if cover == self.snapshot()["cover_url"]:
-                            self.update(art=output.getvalue())
-                    previous_cover = cover
+                    http_url(cover, https_only=True)
+                    raw = fetch(cover, limit=4 * 1024 * 1024)
+                    with Image.open(io.BytesIO(raw)) as img:
+                        if img.width * img.height > 4_000_000:
+                            raise ValueError("Cover dimensions too large")
+                        thumbnail = ImageOps.contain(img.convert("RGB"), (384, 384))
+                        output = io.BytesIO()
+                        thumbnail.save(output, format="PNG")
+                        sample = thumbnail.resize((32, 32), Image.BOX).quantize(colors=5)
+                        _, index = max(sample.getcolors())
+                        color = tuple(sample.getpalette()[index * 3:index * 3 + 3])
+                    with self.lock:
+                        if cover == self.data["cover_url"]:
+                            self.data.update(art=output.getvalue(), art_color=color)
+                    failed_cover = None
                 except Exception as exc:
                     log.warning("Cover unavailable: %s", type(exc).__name__)
+                    failed_cover = cover
                     next_cover_retry = time.monotonic() + 60
             self.stopping.wait(1)
