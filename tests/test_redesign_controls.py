@@ -41,8 +41,8 @@ class ControlsTest(unittest.TestCase):
                 self.ui.render(now)
         return self.ui.buttons
 
-    def actions(self):
-        self.render()
+    def actions(self, tick=None):
+        self.render(tick=tick)
         return {name for _, name, _ in self.ui.buttons}
 
     def rect(self, action):
@@ -320,12 +320,12 @@ class ControlsTest(unittest.TestCase):
         self.configure(protection_enabled=True, blank_after_minutes=15)
         self.player.update(source="radio", state="paused", stations=STATIONS, station=0)
         self.ui.station_list = True
-        self.assertFalse(TRANSPORT & self.actions())
+        self.assertFalse(TRANSPORT & self.actions(tick=100))
         self.ui.station_list = False
         for page in range(4):
             self.ui.settings_open = True
             self.ui.settings_page = page
-            self.assertFalse(TRANSPORT & self.actions())
+            self.assertFalse(TRANSPORT & self.actions(tick=100))
         self.ui.settings_open = False
         self.render(DAY, 100)
         self.render(DAY, 160)
