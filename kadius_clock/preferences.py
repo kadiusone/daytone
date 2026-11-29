@@ -6,6 +6,8 @@ from pathlib import Path
 from .core import SAVER_TIMEOUTS, atomic_json, minutes
 
 DISPLAY_FILE = 'display-v2.json'
+SAVER_APPEARANCE_FILE = 'saver-appearance.json'
+CLOCK_STYLES = ('classic', 'minimal', 'weather', 'retro')
 BLANK_TIMEOUTS = (0, 15, 30, 60, 120)
 STATION_LAYOUTS = ('list', 'tiles', 'dense')
 
@@ -47,6 +49,9 @@ def validate(value, cfg):
 
 
 class Preferences:
+    default_values = staticmethod(defaults)
+    validate_values = staticmethod(validate)
+
     def __init__(self, path, cfg, legacy_path=None):
         self.path, self.cfg = Path(path), cfg
         self.legacy_path = Path(legacy_path) if legacy_path else None
@@ -57,14 +62,14 @@ class Preferences:
                 raw = stream.read(4097)
             if len(raw) > 4096:
                 raise ValueError('Plik ustawień jest zbyt duży')
-            return validate(json.loads(raw), self.cfg)
+            return self.validate_values(json.loads(raw), self.cfg)
         except FileNotFoundError:
             if self.legacy_path and self.legacy_path != self.path:
                 return Preferences(self.legacy_path, self.cfg).read()
-            return defaults(self.cfg)
+            return self.default_values(self.cfg)
 
     def save(self, fields, expected_revision):
-        if type(expected_revision) is not int or set(fields) - (set(defaults(self.cfg)) - {'revision'}):
+        if type(expected_revision) is not int or set(fields) - (set(self.default_values(self.cfg)) - {'revision'}):
             raise ValueError('Nieprawidłowa zmiana ustawień')
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.path) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
@@ -73,9 +78,23 @@ class Preferences:
             current = self.read()
             if current['revision'] != expected_revision:
                 raise PreferencesConflict('Ustawienia zmieniły się. Odczytaj je ponownie.')
-            result = validate(dict(current, **fields), self.cfg)
+            result = self.validate_values(dict(current, **fields), self.cfg)
             result['revision'] += 1
             atomic_json(self.path, result)
             return result
         finally:
             os.close(fd)
+
+
+class SaverAppearance(Preferences):
+    @staticmethod
+    def default_values(cfg):
+        return dict(revision=0, style="classic", night_amber=False)
+
+    @staticmethod
+    def validate_values(value, cfg):
+        if (not isinstance(value, dict) or set(value) != {"revision", "style", "night_amber"}
+                or type(value["revision"]) is not int or value["revision"] < 0
+                or value["style"] not in CLOCK_STYLES or type(value["night_amber"]) is not bool):
+            raise ValueError("Nieprawidłowy wygląd zegara")
+        return value

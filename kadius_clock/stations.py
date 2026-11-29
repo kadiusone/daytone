@@ -65,6 +65,7 @@ class StationStore:
     def __init__(self, path, seed=()):
         self.path = Path(path)
         self.seed = seed_stations(seed)
+        self.favorites_path = self.path.with_suffix(".favorites.json")
 
     @contextmanager
     def locked(self):
@@ -84,13 +85,35 @@ class StationStore:
         except (UnicodeError, json.JSONDecodeError) as exc:
             raise StationError("Nie można odczytać listy stacji; zachowano plik") from exc
 
+    def _favorite_ids(self):
+        try:
+            with self.favorites_path.open(encoding="utf-8") as stream:
+                values = json.loads(stream.read(4096))
+            if not isinstance(values, list) or len(values) > 100 or any(
+                    not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value) for value in values):
+                raise StationError("Nieprawidłowy plik ulubionych")
+            return set(values)
+        except FileNotFoundError:
+            return set()
+
+    def _with_favorites(self, document):
+        try:
+            favorites = self._favorite_ids()
+        except (OSError, ValueError):
+            # A damaged favorites file must not hide the radio station list.
+            return document
+        for station in document["stations"]:
+            if station["id"] in favorites:
+                station["favorite"] = True
+        return document
+
     def read(self):
         # The initial migration is locked; subsequent atomic replacements need no read lock.
         if not self.path.exists():
             with self.locked():
                 if not self.path.exists():
                     atomic_json(self.path, validate_document(dict(version=1, revision=1, stations=self.seed)))
-        return self._read()
+        return self._with_favorites(self._read())
 
     def change(self, operation, expected_revision=None):
         if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 1):
@@ -107,7 +130,7 @@ class StationStore:
             after = validate_document(after)
             atomic_json(str(self.path) + ".previous", before)
             atomic_json(self.path, after)
-            return after
+            return self._with_favorites(after)
 
     def add(self, name, url, cover="", expected_revision=None):
         record = station_record(dict(id=uuid4().hex, name=name, url=url, cover=cover))
@@ -135,6 +158,25 @@ class StationStore:
                     return
             raise StationError("Stacja nie istnieje")
         return self.change(edit, expected_revision)
+
+    def set_favorite(self, identifier, enabled, expected_revision):
+        if type(enabled) is not bool or type(expected_revision) is not int or expected_revision < 1:
+            raise StationError("Nieprawidłowe oznaczenie ulubionej stacji")
+        self.read()
+        with self.locked():
+            document = self._read()
+            if document["revision"] != expected_revision:
+                raise StationConflict("Lista stacji zmieniła się. Odczytaj ją ponownie.")
+            identifiers = {station["id"] for station in document["stations"]}
+            if identifier not in identifiers:
+                raise StationError("Stacja nie istnieje")
+            favorites = self._favorite_ids() & identifiers
+            if enabled:
+                favorites.add(identifier)
+            else:
+                favorites.discard(identifier)
+            atomic_json(self.favorites_path, sorted(favorites))
+            return self._with_favorites(document)
 
     def delete(self, identifier, confirmed=False, expected_revision=None):
         if not confirmed:

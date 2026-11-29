@@ -45,6 +45,79 @@ class StationViewTests(unittest.TestCase):
         rect = next(rect for rect, a, v in self.ui.buttons if a == action and (value is None or value == v))
         self.ui.touch(rect.center)
 
+    def test_station_gesture_pages_or_plays_once_and_cancels_ambiguous_motion(self):
+        self.populate(12)
+        self.ui.render(DAY)
+        first = next(rect.center for rect, action, _ in self.ui.buttons if action == "station")
+        left = (first[0] - 100, first[1])
+        right = (first[0] + 100, first[1])
+        with patch.object(self.player, "submit") as submit, patch("kadius_clock.app.time.monotonic") as clock:
+            clock.return_value = 100
+            self.ui.pointer("down", first, "owner")
+            self.ui.pointer("move", left, "owner")
+            self.ui.pointer("up", left, "other")
+            self.assertEqual(self.ui.page, 0)
+            clock.return_value = 100.2
+            self.ui.pointer("up", left, "owner")
+            self.ui.pointer("up", left, "owner")
+            self.assertEqual(self.ui.page, 1)
+            submit.assert_not_called()
+            self.ui.render(DAY)
+            self.ui.pointer("down", first, "owner")
+            self.ui.pointer("move", (first[0], first[1] + 30), "owner")
+            self.ui.pointer("up", first, "owner")
+            submit.assert_not_called()
+            self.ui.pointer("down", first, "owner")
+            clock.return_value = 100.4
+            self.ui.pointer("up", right, "owner")
+            self.assertEqual(self.ui.page, 0)
+            submit.assert_not_called()
+            self.ui.render(DAY)
+            self.ui.pointer("down", first, "owner")
+            clock.return_value = 100.6
+            self.ui.pointer("up", right, "owner")
+            self.assertEqual(self.ui.page, 0)  # No wrap to the last page.
+            self.ui.pointer("down", first, "owner")
+            clock.return_value = 101.4
+            self.ui.pointer("up", left, "owner")
+            self.assertEqual(self.ui.page, 0)  # Too slow for a swipe.
+            self.ui.pointer("down", first, "owner")
+            self.layout("tiles")
+            self.ui.pointer("up", first, "owner")
+            submit.assert_not_called()
+            tile, station = next((rect.center, target) for rect, action, target in self.ui.buttons if action == "station")
+            self.ui.pointer("down", tile, "owner")
+            submit.assert_not_called()
+            self.ui.pointer("up", (tile[0] + 12, tile[1]), "owner")
+            self.ui.pointer("up", tile, "owner")
+            submit.assert_called_once_with("station", station)
+
+    def test_favorites_filter_and_marking_preserve_playback_and_layout(self):
+        self.layout("dense")
+        self.hit("favorite_mode")
+        self.ui.render(DAY)
+        self.assertFalse(any(action == "station" for _, action, _ in self.ui.buttons))
+        stars = [rect for rect, action, _ in self.ui.buttons if action == "favorite"]
+        self.assertEqual(len(stars), 5)
+        self.ui.touch(stars[1].center)
+        self.ui.render(DAY)
+        self.ui.touch(stars[0].center)
+        self.ui.render(DAY)
+        self.hit("favorite_mode")
+        self.ui.render(DAY)
+        self.hit("favorite_filter", True)
+        self.ui.render(DAY)
+        self.assertEqual([target for _, action, target in self.ui.buttons if action == "station"],
+                         [f"{i:032x}" for i in range(2)])
+        state = self.player.snapshot()
+        self.assertEqual([s["id"] for s in state["stations"]], [f"{i:032x}" for i in range(100)])
+        self.assertEqual((state["source"], state["state"], state["station"]), ("radio", "playing", 99))
+        self.assertEqual(self.ui.station_layout, "dense")
+        self.populate(0)
+        self.ui.render(DAY)
+        self.hit("favorite_filter", False)
+        self.assertFalse(self.ui.favorites_only)
+
     def test_page_capacity_bounds_hitboxes_and_empty_list_for_all_layouts(self):
         for key, capacity in [('list', 5), ('tiles', 6), ('dense', 12)]:
             for count in (0, 1, 100):

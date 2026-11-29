@@ -8,3 +8,14 @@ select{appearance:none;-webkit-appearance:none;padding-right:48px;background-ima
 @media(forced-colors:active){select{appearance:auto;-webkit-appearance:auto;background-image:none;padding-right:12px}}
 
 .station-actions{flex-wrap:wrap}.station-actions .station-move{min-width:44px;min-height:44px;font-size:20px;line-height:1;padding:10px}.station-move:disabled{cursor:default}
+
+.station-heading-actions{display:flex;flex-wrap:wrap;gap:10px}
+.catalog-source{text-decoration:underline;text-underline-offset:3px}
+.catalog-status{color:var(--muted);font-size:14px;margin:0}
+.catalog-status:empty,.catalog-results:empty{display:none}
+.catalog-results{list-style:none;margin:12px 0;padding:0;border-top:1px solid var(--line)}
+.catalog-result{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.catalog-result h3{font-size:16px;font-weight:600;margin:0 0 3px;overflow-wrap:anywhere}
+.catalog-result p{color:var(--muted);font-size:12px;margin:0;overflow-wrap:anywhere}
+.catalog-result button{font-size:13px;padding-inline:12px}
+@media(max-width:430px){.station-heading-actions,.station-heading-actions button{width:100%}}

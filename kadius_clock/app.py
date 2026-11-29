@@ -7,6 +7,7 @@ import os
 import signal
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
-from .preferences import BLANK_TIMEOUTS, DISPLAY_FILE, Preferences, PreferencesConflict
+from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, Preferences, PreferencesConflict
 from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
@@ -29,9 +30,21 @@ AMBER = (237, 185, 115)
 ERROR = (242, 139, 130)
 DASHBOARD_COVER = (296, 152, 200, 200)
 FULL_PLAYER_COVER = (24, 52, 328, 328)
+STATION_LIST_AREA = (28, 140, 744, 256)
 WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
 MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
           "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
+
+
+@dataclass
+class StationGesture:
+    pointer_id: object
+    origin: tuple
+    started: float
+    page_context: tuple
+    station_id: object
+    moved: bool = False
+    outside: bool = False
 
 
 class UI:
@@ -53,12 +66,20 @@ class UI:
         self.canvas = pygame.Surface((800, 480))
         font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
         self.fonts = {size: pygame.font.Font(font_path if Path(font_path).exists() else None, size)
-                      for size in (16, 18, 20, 22, 24, 28, 32, 36, 44, 48, 80, 116)}
+                      for size in (16, 18, 20, 22, 24, 28, 32, 36, 44, 48, 80, 116, 144)}
         self.buttons = []
         self.transport_source = None
+        self.seek_drag = None
+        self.station_gesture = None
+        self.station_page_context = None
+        self.brightness_drag = None
+        self.brightness_preview = None
+        self.preview_error = ""
         self.page = 0
         self.weather_details = False
         self.station_list = False
+        self.favorites_only = False
+        self.favorite_mode = False
         self.reorder_mode = False
         self.reorder_selected = None
         self.reorder_pending_id = None
@@ -70,6 +91,8 @@ class UI:
         self.settings_revision = self.preferences_document["revision"]
         self.settings_open = False
         self.settings_page = 0
+        self.clock_draft = None
+        self.clock_error = ""
         self.settings_draft = dict(self.preferences_document)
         self.settings_saved = dict(self.settings_draft)
         self.settings_error = ""
@@ -97,6 +120,7 @@ class UI:
         self.station_layout = self.preferences_document['station_layout']
         self.station_logos = LogoCache(enabled=not player.demo)
         self.logo_surfaces = OrderedDict()
+        self.clock_surfaces = OrderedDict()
 
     def text(self, value, pos, size=18, color=TEXT, width=None):
         value = str(value).replace("\n", " ")
@@ -107,6 +131,11 @@ class UI:
 
     def clock_surface(self, value, size, color=TEXT):
         font = self.fonts[size]
+        key = (value, font, color)
+        cached = self.clock_surfaces.get(key)
+        if cached is not None:
+            self.clock_surfaces.move_to_end(key)
+            return cached
         digit_width = max(font.size(str(n))[0] for n in range(10))
         widths = [digit_width if char.isdigit() else font.size(char)[0]
                   for char in value]
@@ -116,6 +145,9 @@ class UI:
             glyph = font.render(char, True, color)
             surface.blit(glyph, (x + (width - glyph.get_width()) // 2, 0))
             x += width
+        self.clock_surfaces[key] = surface
+        if len(self.clock_surfaces) > 6:
+            self.clock_surfaces.popitem(last=False)
         return surface
 
     def button(self, rect, label, action, value=None, selected=False, enabled=True):
@@ -288,14 +320,19 @@ class UI:
         if position is None:
             self.text("Pozycja nieaktualna", (x, y + 9), 16, MUTED)
             return
+        rect = self.pg.Rect(x, y - 22, width + 1, 48)
+        identity = (sample.item_id, sample.device_id, sample.duration_ms)
+        can_seek = transport_allowed(state, "seek", tick)
+        seek_enabled = can_seek and not (state["audio_pending"] or state["busy"] or state["stations_pending"])
+        if seek_enabled and self.seek_drag and self.seek_drag[1:3] == (rect, identity):
+            position = self.seek_target(rect, identity, self.seek_drag[3])[-1]
         filled = round(width * position / sample.duration_ms)
         if filled:
             self.pg.draw.rect(self.canvas, ACCENT, (x, y, filled, 5), border_radius=2)
-        if transport_allowed(state, "seek", tick):
+        if can_seek:
             self.pg.draw.circle(self.canvas, ACCENT, (x + filled, y + 2), 7)
-            if not (state["audio_pending"] or state["busy"] or state["stations_pending"]):
-                rect = self.pg.Rect(x, y - 22, width + 1, 48)
-                self.buttons.append((rect, "seek", (sample.item_id, sample.device_id, sample.duration_ms)))
+        if seek_enabled:
+            self.buttons.append((rect, "seek", identity))
         minutes, seconds = divmod(position // 1000, 60)
         self.text(f"{minutes}:{seconds:02}", (x, y + 9), 16, MUTED)
         minutes, seconds = divmod(sample.duration_ms // 1000, 60)
@@ -336,6 +373,23 @@ class UI:
         pg.draw.circle(self.canvas, icon, (663, 27), 8, 2)
         pg.draw.circle(self.canvas, PANEL, (667, 24), 7)
 
+    def display_clock_preferences(self, state):
+        self.text("Zegar wygaszacza", (28, 28), 28)
+        saved = state["saver_appearance"]
+        draft = self.clock_draft
+        for index, (style, label) in enumerate(zip(CLOCK_STYLES, ("Klasyczny", "Duży", "Z pogodą", "Retro LED"))):
+            self.button((28 + 188 * index, 102, 180, 54), label, "clock_style", style,
+                        selected=draft["style"] == style)
+        self.button((28, 186, 310, 52), "Bursztynowy zegar nocą", "clock_amber", selected=draft["night_amber"])
+        if draft != saved and not self.clock_error:
+            self.text("Niezapisane zmiany", (28, 65), 16, AMBER)
+        error = self.clock_error or state["saver_appearance_error"]
+        if error:
+            self.status_panel((214, 414, 372, 56), error, ERROR)
+        self.button((28, 414, 174, 56), "Anuluj", "clock_cancel")
+        self.button((598, 414, 174, 56), "Zapisz", "clock_save", selected=True,
+                    enabled=draft["revision"] == saved["revision"] and not state["saver_appearance_error"])
+
     def display_preferences(self, preferences_error, busy):
         self.text("Wygląd ekranu", (28, 28), 28)
         for page, label in enumerate(("Ogólne", "Jasność", "Ochrona", "Stacje")):
@@ -357,8 +411,9 @@ class UI:
             self.text("Jasność wygaszacza", (28, 104), 24)
             brightness = (("saver_day_percent", "W dzień", 166),
                           ("saver_night_percent", "W nocy", 236))
+            self.button((28, 321, 248, 48), "Styl zegara", "clock_settings")
             self.wrapped_text("Pora dnia według harmonogramu nocy. Pierwszy dotyk przywraca jasność obsługi.",
-                              (28, 322), 18, 744, MUTED)
+                              (298, 323), 16, 474, MUTED)
         elif self.settings_page == 2:
             brightness = ()
             enabled = self.settings_draft["protection_enabled"]
@@ -382,14 +437,27 @@ class UI:
                             selected=key == self.settings_draft['station_layout'])
             self.text('Układ można też zmienić bezpośrednio na liście stacji.', (28, 368), 18, MUTED, 744)
         for key, label, y in brightness:
-            self.text(label, (28, y + 12), 20)
-            self.text(f"{self.settings_draft[key]}%", (470, y + 12), 24, ACCENT)
-            self.button((588, y, 80, 48), "−", "brightness", (key, -1))
-            self.button((692, y, 80, 48), "+", "brightness", (key, 1))
+            self.text(label, (28, y + 12), 18, width=228)
+            rect = self.pg.Rect(266, y, 350, 48)
+            percent = self.settings_draft[key]
+            left, right = rect.left + 12, rect.right - 12
+            thumb = left + round((right - left) * (percent - 1) / 99)
+            self.pg.draw.rect(self.canvas, PANEL, (left, rect.centery - 3, right - left, 6), border_radius=3)
+            if thumb > left:
+                self.pg.draw.rect(self.canvas, ACCENT, (left, rect.centery - 3, thumb - left, 6), border_radius=3)
+            self.pg.draw.circle(self.canvas, ACCENT, (thumb, rect.centery), 12)
+            self.buttons.append((rect, "brightness_slider", key))
+            self.text(f"{percent}%", (617, y + 12), 20, ACCENT)
+            active = self.brightness_preview is not None and self.brightness_preview[0] == key
+            self.button((674, y, 98, 48), "Trwa…" if active else "Podgląd", "brightness_preview", key,
+                        selected=active)
         if self.settings_draft != self.settings_saved:
             self.text("Niezapisane zmiany", (28, 65), 16, AMBER)
-        if self.settings_error or preferences_error:
-            self.status_panel((214, 414, 372, 56), self.settings_error or preferences_error, ERROR)
+        if self.brightness_preview:
+            self.text("Tymczasowy podgląd · 5 s", (28, 388), 16, ACCENT)
+        error = self.settings_error or self.preview_error or preferences_error
+        if error:
+            self.status_panel((214, 414, 372, 56), error, ERROR)
         self.button((28, 414, 174, 56), "Anuluj", "settings_cancel")
         self.button((598, 414, 174, 56), "Ponów" if self.settings_retry else "Zapisz", "settings_save",
                     selected=True, enabled=not self.settings_conflict and not (busy and self.settings_retry))
@@ -404,6 +472,25 @@ class UI:
                      (left, center[1]), (right, center[1]), (center[0], top), (center[0], bottom))
         return positions[int(max(0, tick - self.passive_since) // 60) % len(positions)]
 
+    def retro_clock(self, value, color):
+        pg = self.pg
+        digits = ("abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg")
+        segments = ((12, 0, 50, 10), (63, 11, 10, 45), (63, 64, 10, 45),
+                    (12, 110, 50, 10), (1, 64, 10, 45), (1, 11, 10, 45), (12, 55, 50, 10))
+        surface = pg.Surface((363, 120), pg.SRCALPHA)
+        x = 0
+        for digit in value:
+            if digit == ":":
+                for y in (40, 80):
+                    pg.draw.circle(surface, color, (x + 10, y), 5)
+                x += 25
+            else:
+                for name, (left, top, width, height) in zip("abcdefg", segments):
+                    if name in digits[int(digit)]:
+                        pg.draw.rect(surface, color, (x + left, top, width, height), border_radius=4)
+                x += 84
+        return surface
+
     def render_saver(self, state, now, tick, protected):
         if state["state"] == "playing":
             self.fullscreen(state, now, passive=True)
@@ -412,31 +499,53 @@ class UI:
                 self.canvas.fill((0, 0, 0))
                 self.canvas.blit(composition, self.saver_position((640, 336), tick, True))
             return
-        clock = self.clock_surface(now.strftime("%H:%M"), 116, MUTED)
-        date = self.fonts[24].render(now.strftime("%d.%m.%Y"), True, (120, 136, 140))
-        width, height = max(clock.get_width(), date.get_width()), clock.get_height() + 16 + date.get_height()
+        style = state["saver_appearance"]["style"]
+        amber = self.night_period and state["saver_appearance"]["night_amber"]
+        color = (135, 97, 76) if amber else MUTED
+        detail = (92, 66, 53) if amber else (120, 136, 140)
+        value = now.strftime("%H:%M")
+        clock = (self.retro_clock(value, color) if style == "retro"
+                 else self.clock_surface(value, 116 if style == "classic" else 144, color))
+        date = now.strftime("%d.%m.%Y")
+        temperature = state["weather"].get("temperature_2m")
+        if style == "weather" and type(temperature) in (int, float) and math.isfinite(temperature):
+            date += f"   ·   {temperature:.0f}°C"
+        caption = self.fonts[24 if style == "classic" else 22].render(date, True, detail)
+        width, height = max(clock.get_width(), caption.get_width()), clock.get_height() + 16 + caption.get_height()
         x, y = self.saver_position((width, height), tick, protected)
         self.canvas.blit(clock, (x + (width - clock.get_width()) // 2, y))
-        self.canvas.blit(date, (x + (width - date.get_width()) // 2, y + clock.get_height() + 16))
+        self.canvas.blit(caption, (x + (width - caption.get_width()) // 2, y + clock.get_height() + 16))
 
     def stations(self, state):
-        self.button((300, 10, 176, 48), 'Gotowe' if self.reorder_mode else 'Kolejność',
-                    'reorder_mode', selected=self.reorder_mode, enabled=not state['reorder_pending'])
+        if self.favorite_mode:
+            self.text("Oznacz stacje", (300, 24), 16, MUTED)
+            self.button((414, 10, 62, 48), "✓", "favorite_mode", selected=True)
+        else:
+            self.button((300, 10, 112, 48), 'Gotowe' if self.reorder_mode else 'Kolejność',
+                        'reorder_mode', selected=self.reorder_mode, enabled=not state['reorder_pending'])
+            if not self.reorder_mode:
+                self.button((418, 10, 58, 48), "☆", "favorite_mode")
         if self.reorder_mode:
             self.station_order(state)
             return
-        self.text("Stacje", (28, 86), 28)
-        self.text(f'Liczba stacji: {len(state["stations"])}', (28, 117), 16, MUTED)
+        self.button((28, 80, 122, 48), "Wszystkie", "favorite_filter", False, selected=not self.favorites_only)
+        self.button((158, 80, 108, 48), "Ulubione", "favorite_filter", True, selected=self.favorites_only)
         for index, (key, label, _, _) in enumerate(STATION_LAYOUTS):
-            self.button((264 + index * 124, 80, 116, 48), label, "station_layout", key,
-                        selected=key == self.station_layout)
+            self.button((274 + index * 124, 80, 116, 48), label, "station_layout", key,
+                        selected=key == self.station_layout, enabled=not self.favorite_mode)
         self.button((708, 80, 64, 48), "Wróć", "stations")
         stations = state["stations"]
-        _, _, columns, rows = next(layout for layout in STATION_LAYOUTS if layout[0] == self.station_layout)
+        if self.favorites_only:
+            stations = [station for station in stations if station.get("favorite")]
+        layout_key = "list" if self.favorite_mode else self.station_layout
+        _, _, columns, rows = next(layout for layout in STATION_LAYOUTS if layout[0] == layout_key)
         capacity = columns * rows
         pages = max(1, (len(stations) + capacity - 1) // capacity)
         self.page = max(0, min(self.page, pages - 1))
         visible = stations[self.page * capacity:(self.page + 1) * capacity]
+        if not self.favorite_mode and stations:
+            self.station_page_context = (layout_key, self.favorites_only, self.page, state["stations_revision"],
+                                         tuple(station["id"] for station in visible), pages)
         self.station_logos.request(s.get('cover', '') for s in visible)
         gap = 4 if columns == 1 else 12 if columns == 3 else 8
         width = (744 - (columns - 1) * 12) // columns
@@ -446,8 +555,19 @@ class UI:
                                 140 + slot // columns * (height + gap), width, height)
             selected = state['source'] == 'radio' and station['id'] == state['station_id']
             playing = selected and state['state'] == 'playing'
-            self.station_card(rect, station, selected, playing)
-        if not stations:
+            if self.favorite_mode:
+                self.pg.draw.rect(self.canvas, PANEL, rect, border_radius=10)
+                self.text(station["name"], (rect.x + 16, rect.y + 11), 20, width=rect.width - 100)
+                favorite = bool(station.get("favorite"))
+                self.button((rect.right - 62, rect.y, 60, 48), "★" if favorite else "☆", "favorite",
+                            (station["id"], not favorite, state["stations_revision"]),
+                            selected=favorite, enabled=not state["favorite_pending"])
+            else:
+                self.station_card(rect, station, selected, playing)
+        if not stations and self.favorites_only:
+            self.text("Brak ulubionych stacji.", (28, 180), 24, MUTED, 744)
+            self.button((28, 225, 248, 48), "Wróć do wszystkich", "favorite_filter", False)
+        elif not stations:
             self.text("Nie dodano jeszcze żadnej stacji.", (28, 180), 24, MUTED, 744)
             self.text("Dodaj je w panelu WWW.", (28, 220), 20, MUTED, 744)
         if pages > 1:
@@ -716,6 +836,18 @@ class UI:
             brightness = document["saver_night_percent" if desired else "saver_day_percent"]
         else:
             brightness = document["night_percent" if desired and tick >= self.wake_until else "day_percent"]
+        if self.brightness_preview:
+            key, percent, deadline = self.brightness_preview
+            if not self.settings_open or tick >= deadline:
+                self.brightness_preview = None
+            elif not self.player.demo:
+                try:
+                    if not self.backlight.set_night(self.night, percent):
+                        raise OSError("Backlight unavailable")
+                    brightness = percent
+                except (OSError, ValueError):
+                    self.brightness_preview = None
+                    self.preview_error = "Nie udało się włączyć podglądu jasności."
         try:
             self.backlight.set_night(self.night, brightness)
         except (OSError, ValueError):
@@ -728,6 +860,7 @@ class UI:
         else:
             self.canvas.fill((0, 0, 0) if passive else BG)
         self.buttons = []
+        self.station_page_context = None
         if passive:
             self.station_logos.request(())
             if not self.screen_blank:
@@ -737,7 +870,10 @@ class UI:
         busy = state["busy"] or state["audio_pending"] or state["stations_pending"]
         if self.settings_open:
             self.station_logos.request(())
-            self.display_preferences(state["preferences_error"], busy)
+            if self.clock_draft is None:
+                self.display_preferences(state["preferences_error"], busy)
+            else:
+                self.display_clock_preferences(state)
             self.wifi_indicator(state, (284, 40))
             self.present()
             return
@@ -772,6 +908,8 @@ class UI:
                 self.status_panel((156, 414, 488, 56), "Zapisywanie kolejności…", MUTED)
             elif self.reorder_mode and state["reorder_error"]:
                 self.status_panel((156, 414, 488, 56), state["reorder_error"], ERROR)
+            elif state["favorite_error"]:
+                self.status_panel((156, 414, 488, 56), state["favorite_error"], ERROR)
             elif state["stations_error"]:
                 self.status_panel((156, 414, 488, 56), state["stations_error"], ERROR,
                                   ("retry_stations", None), busy or state["reorder_pending"])
@@ -805,6 +943,10 @@ class UI:
         self.present()
 
     def present(self):
+        if self.seek_drag:
+            _, rect, identity, _ = self.seek_drag
+            if (rect, "seek", identity) not in self.buttons:
+                self.seek_drag = None
         if self.output:
             self.output.present(self.canvas)
             return
@@ -814,7 +956,82 @@ class UI:
             self.screen.blit(self.pg.transform.scale(self.canvas, self.screen.get_size()), (0, 0))
         self.pg.display.flip()
 
-    def touch(self, position):
+    @staticmethod
+    def seek_target(rect, identity, x):
+        duration = identity[-1]
+        fraction = max(0, min(1, (x - rect.x) / (rect.width - 1)))
+        return (*identity, min(duration - 1, round(fraction * duration)))
+
+    def set_brightness_draft(self, rect, key, x):
+        fraction = max(0, min(1, (x - rect.left - 12) / (rect.width - 24)))
+        self.settings_draft[key] = 1 + round(99 * fraction)
+
+    def station_at(self, position):
+        return next((identifier for rect, action, identifier in self.buttons
+                     if action == "station" and rect.collidepoint(position)), None)
+
+    def track_station_gesture(self, phase, position, pointer_id):
+        gesture = self.station_gesture
+        if gesture.pointer_id != pointer_id or phase not in ("move", "up"):
+            return
+        dx, dy = position[0] - gesture.origin[0], position[1] - gesture.origin[1]
+        gesture.moved |= dx * dx + dy * dy > 12 * 12
+        gesture.outside |= not self.pg.Rect(STATION_LIST_AREA).collidepoint(position)
+        if phase != "up":
+            return
+        self.station_gesture = None
+        if (self.station_page_context != gesture.page_context
+                or self.page != gesture.page_context[2]
+                or self.player.snapshot()["stations_revision"] != gesture.page_context[3]
+                or gesture.outside):
+            return
+        elapsed = time.monotonic() - gesture.started
+        if not gesture.moved:
+            if elapsed <= 0.700 and gesture.station_id is not None and self.station_at(position) == gesture.station_id:
+                self.touch(position)
+            return
+        if 0.080 <= elapsed <= 0.700 and abs(dx) >= 60 and abs(dx) >= 1.5 * abs(dy):
+            direction = -1 if dx > 0 else 1
+            if any(action == "page" and delta == direction for _, action, delta in self.buttons):
+                self.page += direction
+                self.station_page_context = None
+                self.buttons = []
+
+    def pointer(self, phase, position=None, pointer_id=None):
+        if phase == "cancel":
+            self.seek_drag = self.brightness_drag = self.station_gesture = None
+        elif self.station_gesture:
+            self.track_station_gesture(phase, position, pointer_id)
+        elif self.brightness_drag:
+            owner, rect, key = self.brightness_drag
+            if owner == pointer_id and phase in ("move", "up"):
+                if self.settings_open:
+                    self.set_brightness_draft(rect, key, position[0])
+                if phase == "up":
+                    self.brightness_drag = None
+        elif phase == "down":
+            if self.seek_drag is not None:
+                return
+            if self.station_page_context and self.pg.Rect(STATION_LIST_AREA).collidepoint(position):
+                self.station_gesture = StationGesture(pointer_id, position, time.monotonic(),
+                                                      self.station_page_context, self.station_at(position))
+            else:
+                self.touch(position, pointer_id=pointer_id)
+        elif self.seek_drag and self.seek_drag[0] == pointer_id:
+            _, rect, identity, _ = self.seek_drag
+            if phase == "move":
+                self.last_touch = time.monotonic()
+                self.seek_drag = (pointer_id, rect, identity, position[0])
+            elif phase == "up":
+                self.seek_drag = None
+                live = self.player.snapshot()
+                if ((rect, "seek", identity) in self.buttons
+                        and not (live["busy"] or live["audio_pending"] or live["stations_pending"])
+                        and transport_allowed(live, "seek", time.monotonic())
+                        and self.player.seek_position(live["playback_progress"], (*identity, 0)) is not None):
+                    self.player.submit("seek", self.seek_target(rect, identity, position[0]))
+
+    def touch(self, position, *, pointer_id=None):
         tick = time.monotonic()
         self.last_touch = tick
         self.blank_since = tick
@@ -839,8 +1056,24 @@ class UI:
                     self.page += value
                 elif action == "stations":
                     self.station_list = not self.station_list
+                    self.favorite_mode = False
+                    self.favorites_only = False
+                    self.player.update(favorite_error="")
                     if self.station_list:
                         self.show_station_page()
+                elif action == "favorite_filter":
+                    self.favorites_only = value
+                    self.page = 0
+                    self.buttons = []
+                elif action == "favorite_mode":
+                    self.favorite_mode = not self.favorite_mode
+                    if self.favorite_mode:
+                        self.favorites_only = False
+                    self.page = 0
+                    self.player.update(favorite_error="")
+                    self.buttons = []
+                elif action == "favorite":
+                    self.player.submit(action, value)
                 elif action == 'reorder_mode':
                     if not self.player.snapshot()['reorder_pending']:
                         self.reorder_mode = not self.reorder_mode
@@ -879,7 +1112,23 @@ class UI:
                     self.settings_open = True
                     self.settings_page = 0
                     self.settings_revision = self.preferences_document["revision"]
+                elif action == "clock_settings":
+                    self.brightness_preview = None
+                    self.clock_error = ""
+                    self.clock_draft = dict(self.player.snapshot()["saver_appearance"])
+                    self.buttons = []
+                elif action == "clock_style":
+                    self.clock_draft["style"] = value
+                elif action == "clock_amber":
+                    self.clock_draft["night_amber"] = not self.clock_draft["night_amber"]
+                elif action == "clock_cancel":
+                    self.clock_draft = None
+                    self.buttons = []
+                elif action == "clock_save":
+                    self.save_clock_preferences()
                 elif action == "settings_page":
+                    self.brightness_preview = None
+                    self.preview_error = ""
                     self.settings_page = value
                 elif action == "settings_station_layout":
                     self.settings_draft['station_layout'] = value
@@ -891,10 +1140,17 @@ class UI:
                     self.settings_draft["saver_enabled"] = not self.settings_draft["saver_enabled"]
                 elif action == "saver_seconds":
                     self.settings_draft["saver_seconds"] = value
-                elif action == "brightness":
-                    key, delta = value
-                    self.settings_draft[key] = max(1, min(100, self.settings_draft[key] + delta))
+                elif action == "brightness_slider":
+                    self.set_brightness_draft(rect, value, position[0])
+                    if pointer_id is not None:
+                        self.brightness_drag = (pointer_id, rect, value)
+                elif action == "brightness_preview":
+                    self.preview_error = ""
+                    self.brightness_preview = (value, self.settings_draft[value], tick + 5)
                 elif action == "settings_cancel":
+                    self.brightness_drag = self.brightness_preview = None
+                    self.preview_error = ""
+                    self.settings_draft = dict(self.settings_saved)
                     self.settings_open = False
                     self.settings_error = ""
                     self.settings_retry = self.settings_conflict = False
@@ -905,6 +1161,8 @@ class UI:
                         state = self.player.snapshot()
                         if state["busy"] or state["audio_pending"] or state["stations_pending"]:
                             break
+                    self.brightness_preview = None
+                    self.preview_error = ""
                     self.buttons = [(r, a, v) for r, a, v in self.buttons if a != "settings_save"]
                     if self.save_preferences({k: v for k, v in self.settings_draft.items() if k != "revision"}, self.settings_revision):
                         self.display_settings = {k: self.settings_draft[k] for k in ("saver_enabled", "saver_seconds")}
@@ -923,18 +1181,35 @@ class UI:
                                     or not transport_allowed(live, action, tick)):
                                 break  # Playback or capabilities can change between render and touch.
                         if action == "seek":
-                            item, device, duration = value
-                            sample = live["playback_progress"]
-                            if (sample.item_id, sample.device_id, sample.duration_ms) != value:
+                            if self.player.seek_position(live["playback_progress"], (*value, 0)) is None:
                                 break
-                            target = round((position[0] - rect.x) * duration / (rect.width - 1))
-                            value = (item, device, duration, min(duration - 1, target))
+                            if pointer_id is not None:
+                                self.seek_drag = (pointer_id, rect, value, position[0])
+                                break
+                            value = self.seek_target(rect, value, position[0])
                         if action == "station":
                             self.station_list = False
                         if action == 'stop':
                             self.more_open = False
                         self.player.submit(action, value)
                 break
+
+    def save_clock_preferences(self):
+        fields = dict(self.clock_draft)
+        revision = fields.pop("revision")
+        try:
+            if self.player.demo:
+                document = dict(fields, revision=revision + 1)
+            else:
+                document = self.player.saver_appearance_store.save(fields, revision)
+        except PreferencesConflict:
+            self.clock_error = "Zmieniono styl w panelu. Otwórz ponownie."
+        except (OSError, ValueError):
+            self.clock_error = "Nie zapisano wyglądu zegara."
+        else:
+            self.player.update(saver_appearance=document, saver_appearance_error="")
+            self.clock_draft = None
+            self.buttons = []
 
     def save_preferences(self, fields, revision):
         try:
@@ -994,20 +1269,35 @@ def main():
     clock = ui.pg.time.Clock()
     frames = 0
     last_ready = 0
+    next_frame = 0
+    evdev_touch = ui.output is not None and ui.output.touch is not None
+    finger_phases = {ui.pg.FINGERDOWN: "down", ui.pg.FINGERMOTION: "move", ui.pg.FINGERUP: "up"}
+    mouse_phases = {ui.pg.MOUSEBUTTONDOWN: "down", ui.pg.MOUSEMOTION: "move", ui.pg.MOUSEBUTTONUP: "up"}
     try:
         while running:
+            was_passive = ui.night or ui.saver_active
             if ui.output:
-                for point in ui.output.touches():
-                    ui.touch(point)
+                for phase, point in ui.output.touches():
+                    ui.pointer(phase, point, "evdev")
             for event in ui.pg.event.get():
                 if event.type == ui.pg.QUIT or (event.type == ui.pg.KEYDOWN and event.key == ui.pg.K_ESCAPE):
                     running = False
-                elif event.type == ui.pg.FINGERDOWN:
-                    ui.touch((event.x * 800, event.y * 480))
-                elif event.type == ui.pg.MOUSEBUTTONDOWN and event.button == 1 and not getattr(event, "touch", False):
+                elif event.type == ui.pg.WINDOWFOCUSLOST:
+                    ui.pointer("cancel")
+                elif not evdev_touch and event.type in finger_phases:
+                    ui.pointer(finger_phases[event.type], (event.x * 800, event.y * 480),
+                               ("finger", event.touch_id, event.finger_id))
+                elif (not evdev_touch and event.type in mouse_phases and not getattr(event, "touch", False)
+                      and (event.type == ui.pg.MOUSEMOTION or event.button == 1)):
                     w, h = ui.screen.get_size()
-                    ui.touch((event.pos[0] * 800 / w, event.pos[1] * 480 / h))
+                    ui.pointer(mouse_phases[event.type], (event.pos[0] * 800 / w, event.pos[1] * 480 / h), "mouse")
+            tick = time.monotonic()
+            woke = was_passive and not (ui.night or ui.saver_active)
+            if tick < next_frame and not woke:
+                clock.tick(50)
+                continue
             ui.render()
+            next_frame = tick + (0.5 if ui.night or ui.saver_active else 0.1)
             if not args.demo and time.monotonic() - last_ready >= 1:
                 from .ota_client import mark_frame
                 try:
@@ -1018,7 +1308,7 @@ def main():
             frames += 1
             if args.frames and frames >= args.frames:
                 running = False
-            clock.tick(2 if ui.night or ui.saver_active else 10)
+            clock.tick(50)
         if args.screenshot:
             ui.pg.image.save(ui.canvas, args.screenshot)
     finally:

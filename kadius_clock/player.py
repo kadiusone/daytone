@@ -9,7 +9,7 @@ from typing import NamedTuple
 from pathlib import Path
 
 from .core import atomic_json, http_url, read_json
-from .preferences import DISPLAY_FILE, Preferences, defaults
+from .preferences import DISPLAY_FILE, SAVER_APPEARANCE_FILE, Preferences, SaverAppearance, defaults
 from .mpd import MPD
 from .net import Weather, fetch
 from .spotify import Spotify, SpotifyError, web_playback_commands
@@ -122,12 +122,16 @@ class Player:
                      "station_play_error": "", "station_retry": None, "stations_pending": False,
                      "api": self.spotify.configured or demo, "busy": False, "audio_pending": False,
                      "quiet_audio_pending": False, "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
+                     "favorite_pending": False, "favorite_error": "",
                      "wifi": {"state": "unknown", "signal": None}}
         self.data.update(EMPTY_SPOTIFY_SAMPLE)
         if demo:
             self.data["spotify_commands"] = SPOTIFY_COMMANDS
         self.preferences = Preferences(Path(cfg["state_dir"]) / DISPLAY_FILE, cfg,
                                        legacy_path=Path(cfg["state_dir"]) / "display.json")
+        self.saver_appearance_store = SaverAppearance(Path(cfg["state_dir"]) / SAVER_APPEARANCE_FILE, cfg)
+        self.data["saver_appearance"] = self.saver_appearance_store.default_values(cfg)
+        self.data["saver_appearance_error"] = ""
         self.data["display_settings"] = defaults(cfg)
         self.data["preferences_error"] = ""
         if not demo:
@@ -150,6 +154,10 @@ class Player:
             return result
 
     def refresh_preferences(self):
+        try:
+            self.update(saver_appearance=self.saver_appearance_store.read(), saver_appearance_error="")
+        except (ValueError, OSError):
+            self.update(saver_appearance_error="Nie odczytano wyglądu zegara.")
         try:
             self.update(display_settings=self.preferences.read(), preferences_error="")
         except (ValueError, OSError):
@@ -255,6 +263,13 @@ class Player:
             self.stopping.wait(5)
 
     def submit(self, action, value=None):
+        if action == "favorite":
+            if self.snapshot()["favorite_pending"]:
+                return
+            if self.demo:
+                self.execute(action, value)
+                return
+            self.update(favorite_pending=True, favorite_error="")
         if action == 'reorder':
             if self.snapshot()['reorder_pending']:
                 return
@@ -322,6 +337,9 @@ class Player:
         try:
             self.commands.put_nowait((action, value))
         except queue.Full:
+            if action == "favorite":
+                self.update(favorite_pending=False, favorite_error="Poczekaj na wykonanie poleceń.")
+                return
             if action == "retry_stations":
                 self.update(stations_pending=False)
                 return
@@ -374,6 +392,21 @@ class Player:
         return None
 
     def execute(self, action, value=None):
+        if action == "favorite":
+            identifier, enabled, revision = value
+            if self.demo:
+                stations = [dict(station, favorite=enabled) if station["id"] == identifier else station
+                            for station in self.snapshot()["stations"]]
+                self.update(stations=stations, favorite_error="")
+                return
+            try:
+                self.station_store.set_favorite(identifier, enabled, revision)
+                self.refresh_stations()
+            except StationConflict:
+                self.update(favorite_error="Lista stacji zmieniła się. Spróbuj ponownie.")
+            except (OSError, ValueError, RuntimeError):
+                self.update(favorite_error="Nie udało się zapisać lub odczytać ulubionych.")
+            return
         if action == 'reorder':
             self.reorder_stations(*value)
             return
@@ -560,7 +593,7 @@ class Player:
                     action_blocked = action == "station" or (self.snapshot()["source"] == "radio"
                                                               and action in ("next", "previous", "toggle"))
                 if action and action != "retry_stations" and not action_blocked:
-                    if action not in ("volume", "seek"):
+                    if action not in ("volume", "seek", "favorite"):
                         self.update(busy=True)
                     state = self.snapshot()
                     starts_radio = action == "station" or (state["source"] == "radio" and state["stations"]
@@ -596,6 +629,8 @@ class Player:
                     self.update(audio_pending=False, quiet_audio_pending=False)
                 elif action == "retry_stations":
                     self.update(stations_pending=False)
+                elif action == "favorite":
+                    self.update(favorite_pending=False)
                 self.update(busy=False)
                 self.publish_status()
 

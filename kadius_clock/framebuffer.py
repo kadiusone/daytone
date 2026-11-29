@@ -73,6 +73,7 @@ class Touch:
         self.down = self.previous = False
         self.slot = 0
         self.buffer = b""
+        self.last_point = None
 
     def decode(self, event_type, code, value):
         if event_type == 3:  # EV_ABS
@@ -89,11 +90,21 @@ class Touch:
             self.down = bool(value)
         elif event_type == 0 and code == 3:  # SYN_DROPPED: wait for next complete gesture.
             self.down = self.previous = True
+            return "cancel", None
         elif event_type == 0 and code == 0:  # SYN_REPORT
-            pressed = self.down and not self.previous
+            point = normalize(self.x, self.xrange, 800), normalize(self.y, self.yrange, 480)
+            was_down = self.previous
             self.previous = self.down
-            if pressed:
-                return normalize(self.x, self.xrange, 800), normalize(self.y, self.yrange, 480)
+            if self.down:
+                changed = self.last_point != point
+                self.last_point = point
+                if not was_down:
+                    return "down", point
+                if changed:
+                    return "move", point
+            elif was_down:
+                self.last_point = None
+                return "up", point
         return None
 
     def read(self):

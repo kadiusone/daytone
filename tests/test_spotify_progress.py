@@ -269,6 +269,43 @@ class ProgressTests(unittest.TestCase):
             submit.assert_called_once_with("seek", (sample.item_id, sample.device_id,
                                                       sample.duration_ms, round(sample.duration_ms / 2)))
 
+    def test_drag_previews_without_seeking_and_commits_once_on_release(self):
+        os.environ.update(SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", PYGAME_HIDE_SUPPORT_PROMPT="1")
+        from kadius_clock.app import UI
+        ui = UI(self.cfg, self.player, windowed=True)
+        self.addCleanup(ui.pg.quit)
+        self.addCleanup(ui.station_logos.close)
+        state = web_state()
+        state["actions"]["seeking"] = False
+        self.player.update_spotify_playback(state)
+        ui.full_player = True
+        day = datetime(2026, 11, 27, 12)
+        ui.render(day)
+        rect, identity = next((rect, target) for rect, action, target in ui.buttons if action == "seek")
+        position = (rect.right + 100, rect.centery)
+        with patch.object(self.player, "submit") as submit:
+            ui.pointer("down", rect.center, "finger")
+            ui.pointer("move", position, "finger")
+            ui.pointer("up", position, "other-finger")
+            with patch.object(ui, "text", wraps=ui.text) as text:
+                ui.render(day)
+                seconds = (identity[-1] - 1) // 1000
+                self.assertIn(f"{seconds // 60}:{seconds % 60:02}", [c.args[0] for c in text.call_args_list])
+            submit.assert_not_called()
+            ui.pointer("up", position, "finger")
+            ui.pointer("up", position, "finger")
+            submit.assert_called_once_with("seek", (*identity, identity[-1] - 1))
+            submit.reset_mock()
+            ui.pointer("down", rect.center, "finger")
+            ui.pointer("cancel")
+            ui.pointer("up", position, "finger")
+            submit.assert_not_called()
+            ui.pointer("down", rect.center, "finger")
+            state["item"]["uri"] = "spotify:track:different"
+            self.player.update_spotify_playback(state)
+            ui.pointer("up", position, "finger")
+            submit.assert_not_called()
+
     def test_seek_uses_current_item_and_rechecks_it_before_writing(self):
         self.player.spotify = Mock(configured=True)
         state = web_state()

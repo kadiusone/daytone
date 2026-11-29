@@ -13,12 +13,13 @@ from pathlib import Path
 
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
-from .preferences import DISPLAY_FILE, Preferences, PreferencesConflict
+from .preferences import SAVER_APPEARANCE_FILE, SaverAppearance, DISPLAY_FILE, Preferences, PreferencesConflict
+from .radio_catalog import CatalogUnavailable, MAX_OFFSET, PAGE_SIZE, search_stations
 from .stations import StationStore, StationConflict
 from . import ota_client
 from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.7.4'
+VERSION = '1.7.10'
 COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 
@@ -43,6 +44,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     sessions, attempts = {}, {}
     login_gate = asyncio.Semaphore(2)
     upload_gate = asyncio.Semaphore(1)
+    catalog_gate = asyncio.Semaphore(2)
     stations = StationStore(state_dir / 'stations.json', cfg['stations'])
     preferences = Preferences(state_dir / DISPLAY_FILE, cfg, legacy_path=state_dir / 'display.json')
 
@@ -173,6 +175,24 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     async def station_list(request):
         return web.json_response(await asyncio.to_thread(stations.read))
 
+    async def station_search(request):
+        name = request.query.get('q', '').strip()
+        country = request.query.get('country', 'PL')
+        offset = int(request.query.get('offset', '0'))
+        if (not 2 <= len(name) <= 100 or any(ord(char) < 32 for char in name)
+                or country not in ('PL', '') or not 0 <= offset <= MAX_OFFSET or offset % PAGE_SIZE):
+            raise web.HTTPBadRequest(text='Wpisz nazwę stacji od 2 do 100 znaków i wybierz poprawny kraj.')
+        if catalog_gate.locked():
+            raise web.HTTPTooManyRequests(text='Trwa wyszukiwanie. Spróbuj za chwilę.')
+        async with catalog_gate:
+            try:
+                result = await search_stations(name, country, offset, f'Daytone/{VERSION}')
+            except CatalogUnavailable:
+                return web.json_response(
+                    {'error': 'Katalog jest chwilowo niedostępny. Spróbuj ponownie lub dodaj stację ręcznie.'},
+                    status=502)
+        return web.json_response(result)
+
     async def station_order(request):
         data = await body(request)
         if set(data) != {'revision', 'ids'}:
@@ -190,7 +210,10 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             result = await asyncio.to_thread(stations.add, data['name'], data['url'], data.get('cover', ''), revision)
         elif request.method == 'PATCH':
             fields = {k: v for k, v in data.items() if k != 'revision'}
-            result = await asyncio.to_thread(stations.edit, request.match_info['id'], fields, revision)
+            if fields.keys() == {'favorite'}:
+                result = await asyncio.to_thread(stations.set_favorite, request.match_info['id'], fields['favorite'], revision)
+            else:
+                result = await asyncio.to_thread(stations.edit, request.match_info['id'], fields, revision)
         else:
             if set(data) != {'revision', 'confirm'}:
                 raise ValueError('confirmation')
@@ -204,6 +227,14 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         data = await body(request)
         revision = data.pop('revision')
         return web.json_response(await asyncio.to_thread(preferences.save, data, revision))
+
+    async def saver_appearance(request):
+        store = SaverAppearance(state_dir / SAVER_APPEARANCE_FILE, cfg)
+        if request.method == 'GET':
+            return web.json_response(await asyncio.to_thread(store.read))
+        data = await body(request)
+        revision = data.pop('revision')
+        return web.json_response(await asyncio.to_thread(store.save, data, revision))
 
     async def status(request):
         raw = await asyncio.to_thread(read_json, state_dir / 'status.json', {})
@@ -256,8 +287,10 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     app.add_routes([web.get('/', asset), web.get('/app.js', asset), web.get('/app.css', asset),
                     web.post('/api/login', login), web.get('/api/session', session), web.post('/api/logout', logout),
                     web.get('/api/stations', station_list), web.post('/api/stations', station_change),
+                    web.get('/api/station-search', station_search),
                     web.put('/api/stations/order', station_order),
                     web.patch('/api/stations/{id}', station_change), web.delete('/api/stations/{id}', station_change),
+                    web.get('/api/saver-appearance', saver_appearance), web.put('/api/saver-appearance', saver_appearance),
                     web.get('/api/settings', settings), web.put('/api/settings', settings), web.get('/api/status', status),
                     web.get('/api/ota', ota_status), web.post('/api/ota/install', ota_install),
                     web.post('/api/ota/rollback', ota_rollback),

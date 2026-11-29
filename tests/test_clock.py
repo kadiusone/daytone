@@ -686,7 +686,7 @@ class UITests(unittest.TestCase):
             self.ui.render(day)
             self.ui.touch((550, 30))
             self.ui.render(day)
-            self.ui.touch((620, 290))  # Day minus one percent.
+            self.ui.touch((601, 290))  # 99% on the daytime slider.
             self.ui.render(day)
             self.ui.touch((680, 442))
             self.ui.render(day)

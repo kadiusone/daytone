@@ -248,13 +248,68 @@ class ScreensaverTests(unittest.TestCase):
         self.ui.touch(next(rect.center for rect, action, value in self.ui.buttons
                            if action == 'settings_page' and value == 1))
         self.render(104)
-        self.ui.touch((620, 185))
+        self.ui.touch((601, 185))
         self.render(105)
         self.ui.touch((680, 442))
         saved = self.player.snapshot()['display_settings']
         self.assertTrue(saved['protection_enabled'])
         self.assertEqual(saved['blank_after_minutes'], 15)
         self.assertEqual(saved['saver_day_percent'], 99)
+
+    def test_brightness_drag_and_preview_restore_without_saving(self):
+        self.render(100)
+        self.ui.touch((550, 30))
+        self.render(101)
+        row = next(rect for rect, action, key in self.ui.buttons
+                   if action == "brightness_slider" and key == "day_percent")
+        preview = next(rect for rect, action, key in self.ui.buttons
+                       if action == "brightness_preview" and key == "day_percent")
+        before = self.player.snapshot()["display_settings"]
+        self.ui.pointer("down", row.center, "finger")
+        self.ui.pointer("move", (-50, 20), "finger")
+        self.assertEqual(self.ui.settings_draft["day_percent"], 1)
+        self.ui.pointer("down", (700, 442), "second")
+        self.ui.pointer("up", (row.left + 12 + 211, 0), "finger")
+        self.assertEqual(self.ui.settings_draft["day_percent"], 65)
+        self.assertEqual(self.player.snapshot()["display_settings"], before)
+        with patch.object(self.ui.backlight, "set_night", return_value=True) as light:
+            self.player.demo = False
+            with patch("kadius_clock.app.time.monotonic", return_value=102):
+                self.ui.touch(preview.center)
+            self.render(103)
+            self.assertEqual(light.call_args.args[-1], 65)
+            self.render(107)
+            self.assertEqual(light.call_args.args[-1], before["day_percent"])
+        self.ui.touch((100, 442))
+        self.assertFalse(self.ui.settings_open)
+        self.assertEqual(self.ui.settings_draft, before)
+        self.assertEqual(self.player.snapshot()["display_settings"], before)
+
+    def test_clock_surfaces_reuse_same_minute_and_limit_cache(self):
+        first = self.ui.clock_surface("23:58", 144)
+        self.assertIs(self.ui.clock_surface("23:58", 144), first)
+        for minute in range(10):
+            self.ui.clock_surface(f"00:{minute:02}", 144)
+        self.assertEqual(len(self.ui.clock_surfaces), 6)
+        self.assertIsNot(self.ui.clock_surface("23:58", 144), first)
+
+    def test_clock_styles_fit_every_protected_position_and_stay_passive(self):
+        from kadius_clock.preferences import CLOCK_STYLES
+
+        self.player.update(state="paused", weather={})
+        self.ui.passive_since = 100
+        day = DAY.replace(hour=23, minute=58)
+        for style in CLOCK_STYLES:
+            self.player.update(saver_appearance=dict(revision=1, style=style, night_amber=True))
+            state = self.player.snapshot()
+            with patch.object(self.ui, "saver_position", wraps=self.ui.saver_position) as pos:
+                self.ui.night_period = True
+                self.ui.render_saver(state, day, 100, True)
+            size = pos.call_args.args[0]
+            for minute in range(9):
+                point = self.ui.saver_position(size, 100 + minute * 60, True)
+                self.assertTrue(self.ui.canvas.get_rect().contains(self.ui.pg.Rect(point, size)))
+            self.assertFalse(self.ui.buttons)
 
     def test_demo_render_does_not_touch_configured_hardware(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -14,6 +14,7 @@ class TouchTests(unittest.TestCase):
         touch.x = touch.y = touch.slot = 0
         touch.down = touch.previous = False
         touch.buffer = b""
+        touch.last_point = None
         return touch
 
     def test_linux_variable_info_layout(self):
@@ -29,14 +30,15 @@ class TouchTests(unittest.TestCase):
         touch = self.touch()
         for kind, code, value in ((3, 57, 5), (1, 330, 1), (3, 53, 250), (3, 54, 180)):
             self.assertIsNone(touch.decode(kind, code, value))
-        self.assertEqual(touch.decode(0, 0, 0), (250, 180))
+        self.assertEqual(touch.decode(0, 0, 0), ("down", (250, 180)))
         touch.decode(3, 53, 251)
+        self.assertEqual(touch.decode(0, 0, 0), ("move", (251, 180)))
         self.assertIsNone(touch.decode(0, 0, 0))
         touch.decode(3, 57, -1)
         touch.decode(1, 330, 0)
-        self.assertIsNone(touch.decode(0, 0, 0))
+        self.assertEqual(touch.decode(0, 0, 0), ("up", (251, 180)))
         touch.decode(3, 57, 6)
-        self.assertEqual(touch.decode(0, 0, 0), (251, 180))
+        self.assertEqual(touch.decode(0, 0, 0), ("down", (251, 180)))
 
     def test_second_contact_is_ignored(self):
         touch = self.touch()
@@ -55,17 +57,17 @@ class TouchTests(unittest.TestCase):
         touch.fd = read_fd
         events = [(3, 53, 400), (3, 54, 240), (1, 330, 1), (0, 0, 0), (1, 330, 0), (0, 0, 0)]
         os.write(write_fd, b"".join(touch.event.pack(0, 0, *event) for event in events))
-        self.assertEqual(touch.read(), [(400, 240)])
+        self.assertEqual(touch.read(), [("down", (400, 240)), ("up", (400, 240))])
         self.assertEqual(touch.read(), [])
 
     def test_dropped_events_do_not_generate_phantom_click(self):
         touch = self.touch()
-        touch.decode(0, 3, 0)
-        self.assertIsNone(touch.decode(0, 0, 0))
+        self.assertEqual(touch.decode(0, 3, 0), ("cancel", None))
+        self.assertEqual(touch.decode(0, 0, 0), ("move", (0, 0)))
         touch.decode(3, 57, -1)
         touch.decode(0, 0, 0)
         touch.decode(3, 57, 10)
-        self.assertEqual(touch.decode(0, 0, 0), (0, 0))
+        self.assertEqual(touch.decode(0, 0, 0), ("down", (0, 0)))
 
 
 class FramebufferTests(unittest.TestCase):

@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import web
 from kadius_clock.core import atomic_json, load_config
 from kadius_clock.preferences import DISPLAY_FILE, Preferences, PreferencesConflict
 from kadius_clock.web import create_app, password_record, verify_password
@@ -38,6 +39,69 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cookie['samesite'], 'Strict')
         self.headers.update(Cookie='daytone-session=' + cookie.value, **{'X-CSRF-Token': (await response.json())['csrf']})
 
+    async def test_catalog_search_filters_results_and_reuses_station_save(self):
+        path = '/api/station-search'
+        query = {'q': 'Próba & radio', 'offset': '0'}
+        response = await self.client.get(path, params=query, headers=self.headers)
+        self.assertEqual(response.status, 401)
+        await self.login()
+        state_file = Path(self.temp.name) / 'stations.json'
+        upstream_requests = []
+
+        async def catalog(request):
+            upstream_requests.append(request)
+            if request.query['name'] == 'Awaria':
+                raise web.HTTPServiceUnavailable()
+            if request.query['offset'] == '12':
+                return web.json_response([])
+            return web.json_response([
+                {'name': ' Próba FM ', 'url_resolved': 'http://example.com/live.mp3',
+                 'favicon': 'https://example.com:invalid/logo.png', 'codec': 'MP3', 'bitrate': 128,
+                 'countrycode': 'PL'},
+                {'name': 'Błędna', 'url': 'file:///tmp/audio'},
+                *[None] * 11,
+            ])
+
+        provider = web.Application()
+        provider.router.add_get('/search', catalog)
+        async with TestServer(provider) as server:
+            with patch('kadius_clock.radio_catalog.SEARCH_URL', str(server.make_url('/search'))):
+                result = await self.client.get(path, params=query, headers=self.headers)
+                self.assertEqual(result.status, 200, await result.text())
+                page = await result.json()
+                self.assertEqual(page['next_offset'], 12)
+                self.assertEqual(page['stations'], [
+                    {'name': 'Próba FM', 'url': 'http://example.com/live.mp3', 'cover': '',
+                     'codec': 'MP3', 'bitrate': 128, 'country': 'PL', 'host': 'example.com'},
+                ])
+                self.assertFalse(state_file.exists())
+                self.assertEqual(dict(upstream_requests[0].query),
+                                 {'name': 'Próba & radio', 'offset': '0', 'limit': '13', 'hidebroken': 'true',
+                                  'order': 'clickcount', 'reverse': 'true', 'countrycode': 'PL'})
+                self.assertTrue(upstream_requests[0].headers['User-Agent'].startswith('Daytone/'))
+                result = await self.client.get(path, params=dict(query, offset='12', country=''),
+                                               headers=self.headers)
+                self.assertEqual(await result.json(), {'stations': [], 'next_offset': None})
+                self.assertNotIn('countrycode', upstream_requests[-1].query)
+                result = await self.client.get(path, params=dict(query, offset='1'), headers=self.headers)
+                self.assertEqual(result.status, 400)
+                self.assertEqual(len(upstream_requests), 2)
+                result = await self.client.get(path, params={'q': 'Awaria'}, headers=self.headers)
+                self.assertEqual(result.status, 502)
+                self.assertIn('dodaj stację ręcznie', (await result.json())['error'])
+
+        station = {key: page['stations'][0][key] for key in ('name', 'url', 'cover')}
+        result = await self.client.post('/api/stations', json=dict(station, revision=1),
+                                        headers=dict(self.headers, **{'X-CSRF-Token': 'wrong'}))
+        self.assertEqual(result.status, 403)
+        result = await self.client.post('/api/stations', json=dict(station, revision=1), headers=self.headers)
+        self.assertEqual(result.status, 200, await result.text())
+        saved = await result.json()
+        result = await self.client.post('/api/stations', json=dict(station, revision=saved['revision']),
+                                        headers=self.headers)
+        self.assertEqual(result.status, 400)
+        self.assertEqual(json.loads(state_file.read_text())['stations'][-1]['url'], station['url'])
+
     async def anonymous_session(self):
         response = await self.client.get('/api/session', headers=self.headers)
         self.assertEqual(response.status, 200, await response.text())
@@ -48,6 +112,50 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cookie['httponly'])
         self.assertEqual(cookie['samesite'], 'Strict')
         self.headers.update(Cookie='daytone-session=' + cookie.value, **{'X-CSRF-Token': data['csrf']})
+
+    async def test_clock_appearance_is_shared_and_preserves_legacy_display_settings(self):
+        from kadius_clock.preferences import SAVER_APPEARANCE_FILE, SaverAppearance
+
+        await self.login()
+        old = Preferences(Path(self.temp.name) / DISPLAY_FILE, self.cfg)
+        baseline = old.save({"day_percent": 71}, 0)
+        original = old.path.read_bytes()
+        appearance = SaverAppearance(Path(self.temp.name) / SAVER_APPEARANCE_FILE, self.cfg)
+        self.assertEqual(appearance.read()["style"], "classic")
+        response = await self.client.put("/api/saver-appearance",
+                        json={"revision": 0, "style": "retro", "night_amber": True}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertEqual(await response.json(), appearance.read())
+        self.assertEqual(old.path.read_bytes(), original)
+        self.assertEqual(old.read(), baseline)
+        response = await self.client.put("/api/saver-appearance",
+                        json={"revision": 0, "style": "minimal"}, headers=self.headers)
+        self.assertEqual(response.status, 409)
+        self.assertEqual(appearance.read()["style"], "retro")
+
+    async def test_shared_favorites_survive_reorder_and_reject_deleted_station(self):
+        from kadius_clock.stations import StationStore
+
+        await self.login()
+        store = StationStore(Path(self.temp.name) / "stations.json", self.cfg["stations"])
+        before = store.read()
+        raw = store.path.read_bytes()
+        identifier = before["stations"][0]["id"]
+        url = f"/api/stations/{identifier}"
+        response = await self.client.patch(url, json={"revision": before["revision"], "favorite": True},
+                                           headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        self.assertTrue((await response.json())["stations"][0]["favorite"])
+        self.assertEqual(store.path.read_bytes(), raw)
+        ids = [station["id"] for station in reversed(before["stations"])]
+        reordered = store.reorder(ids, before["revision"])
+        self.assertTrue(reordered["stations"][-1]["favorite"])
+        removed = store.delete(identifier, True, reordered["revision"])
+        response = await self.client.patch(url, json={"revision": reordered["revision"], "favorite": False},
+                                           headers=self.headers)
+        self.assertEqual(response.status, 409)
+        self.assertFalse(any(station.get("favorite") for station in removed["stations"]))
+        self.assertEqual(store.read(), removed)
 
     async def test_password_disable_invalidates_old_session_and_keeps_csrf(self):
         await self.login()
