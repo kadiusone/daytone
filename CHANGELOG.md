@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - Added a Polish and English language switch to the LAN web panel, including the sign-in screen, settings, device status, and update messages. The choice is saved per browser.
 - Rewrote the project overview, setup instructions, and release documentation in English.

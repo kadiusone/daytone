@@ -8,6 +8,12 @@ The device was used to verify the display, touch, internet radio, and Spotify pl
 
 The 1.7.10 source was reconstructed and compared byte for byte with the signed deployment for all 23 release runtime files. The manifest was reproduced from a clean clone. The baseline passed 234 Python tests, the JavaScript station-order test, the installer dry run, and a headless 800 × 480 demo. These results describe the baseline. Check candidate results separately.
 
+## Daytone 1.8.0 release verification
+
+The 1.8.0 release candidate completed a signed OTA installation and rollback on the target Raspberry Pi 3B+. The display and web service passed the updater's readiness checks. The panel served both language options, Radio Browser returned search results, and saved stations, display preferences, and access settings survived the update and rollback. The device returned to 1.7.10 with 1.7.9 available as its previous release.
+
+The initial-install procedure remains in the README. A clean installation on spare media, hands-on touch checks, and an audio playback check on the candidate are still unverified.
+
 ## Release checklist
 
 From the intended tag or candidate commit, record the commit, Pi model, OS and architecture, display, and audio backend. Run the automated checks in the README, then validate on the device:
