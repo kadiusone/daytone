@@ -10,3 +10,10 @@ outputs/
 dist/
 
 .DS_Store
+
+# Local planning, diagnostics, and review captures.
+/.planban/
+/docs/diagnostics-*/
+/docs/redesign-*/
+/docs/ui-review-*/
+*.daytone
