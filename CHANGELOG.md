@@ -1,23 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- Added a Polish and English language switch to the LAN web panel, including the sign-in screen, settings, device status, and update messages. The choice is saved per browser.
+- Rewrote the project overview, setup instructions, and release documentation in English.
+- Fixed the web installer’s password setup to include the station directory module.
+
+## 1.7.10 — 2026-11-29
+
+- Added Radio Browser search to the web panel. Search by station name, filter by country, and review the result before saving it to your list.
+
+## 1.7.9 — 2026-11-28
+
+- Completed and tested the touchscreen redesign on Raspberry Pi. The redesign includes station favorites and swipe navigation, a larger full-screen player, display settings with previews, and selectable screensaver clock styles.
+
 ## 1.7.4 — 2026-11-28
 
-- Spotify. Dotknięcie osi na dashboardzie lub w pełnym odtwarzaczu przewija do wybranego miejsca. Kropka pokazuje aktualną pozycję w utworze.
-- Przewijanie korzysta z Soloist lub Spotify Web API. Daytone sprawdza uprawnienie oraz zgodność utworu i urządzenia przed wysłaniem polecenia.
+- Tap the Spotify timeline on the dashboard or full-screen player to seek. The position marker shows progress through the track.
+- Seeking uses Soloist or the Spotify Web API. Daytone verifies that seeking is allowed and that the track and device still match before sending the command.
 
 ## 1.7.3 — 2026-11-28
 
-- Pełny odtwarzacz ma okładkę 328 × 328 px, większy tytuł i tło dopasowane do okładki. Tytuł i wykonawca zajmują do dwóch wierszy.
+- The full-screen player has 328 × 328 px artwork, a larger title, and a background matched to the cover. The title and artist each use up to two lines.
 
 ## 1.7.2 — 2026-11-28
 
-- Play/Pauza ma rozmiar przycisków Poprzedni i Następny. Zmiana głośności zachowuje wygląd odtwarzacza.
-- Przycisk Radio otwiera listę stacji. Spotify gra do chwili wyboru stacji.
+- Play/Pause matches the size of Previous and Next. Changing volume keeps the player layout stable.
+- The Radio button opens the station list. Spotify keeps playing until you select a station.
 
 ## 1.7.1 — 2026-11-27
 
-- Spotify pokazuje postęp odtwarzania i dostępne akcje na podstawie bieżącego stanu urządzenia.
+- Spotify shows playback progress and available actions based on the current device state.
 
 ## 1.7.0 — 2026-11-27
 
-- Uaktualniono typografię, dashboard, przyciski odtwarzacza oraz komunikaty błędów i ponawiania.
+- Updated the dashboard, typography, player controls, and error and retry messages.

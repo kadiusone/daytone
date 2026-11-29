@@ -1,146 +1,59 @@
-# Aktualizacje Daytone
+# Signed application updates
 
-## Odbiór końcowy — 23 listopada 2026
+Daytone applies signed application packages through the LAN web panel. The updater verifies the package before switching to a new release. Updates keep stations, preferences, login settings, Spotify credentials, and system configuration in their existing locations. OS packages, MPD, Soloist, and the privileged updater have their own installation paths.
 
-Właściciel zaakceptował wszystkie zadania grupy i polecił jej zamknięcie.
-Zakres tej dokumentacji jest odebrany; wcześniejsze bramki odbioru są historyczne.
-Nie oznacza to wykonania dodatkowej próby awarii, kontrolowanego cofnięcia lub
-utraty zasilania na Pi. Właściciel zaakceptował zamknięcie bez tych dodatkowych
-prób. Dowody i procedury odzyskania poniżej pozostają zachowane.
+## Enable the updater
 
-## Bieżący stan — wydanie 1.3.0
+The supplied OTA installer requires a working Daytone touchscreen and web panel, a 32-bit ARMv7 Raspberry Pi installation, OpenSSL 3, and at least 128 MiB free under `/opt`. For a first installation, obtain a signed `.daytone` package and its trusted public key from the same publisher. For self-managed installations, use your own pair as described below.
 
-Właściciel zlecił HTTP i opcjonalne hasło. Aktualna migracja, instalacja oraz
-wpływ na cofnięcie: [WEB-ACCESS.md](WEB-ACCESS.md). Użyj
-`scripts/setup-web-http-from-mac.sh` zarówno przy już zainstalowanym OTA, jak i przed
-pierwszą instalacją. Nowy helper obsługuje gotowość HTTP i wcześniejszego HTTPS.
-Poniższy opis pierwszego wydania 1.2 zachowano jako historię; jego skrypt startowy
-nie jest aktualną ścieżką instalacji. Podpisy, układ wydań i procedury odzyskania
-pozostają aktualne, z różnicami schematu/portu i hasła opisanymi w WEB-ACCESS.md.
+Run from a Daytone source checkout on the Pi:
 
-## Historyczne wydanie 1.2
-
-Mechanizm aktualizuje aplikację przez **Panel → Urządzenie → Aktualizacje aplikacji**.
-Stacje, ustawienia, hasło panelu, certyfikat, konfiguracja systemu i klucze Spotify
-pozostają poza wydaniami. System, MPD i Soloist nie są aktualizowane przez paczkę.
-
-## Pierwsza instalacja na obecnym Pi
-
-Na Macu, w Terminalu:
-
-```bash
-bash ~/daytone/scripts/setup-ota-from-mac.sh
+```sh
+sudo bash scripts/install-ota.sh /path/to/ota-public.pem /path/to/release.daytone
 ```
 
-Skrypt wysyła przygotowaną paczkę do `admin@192.0.2.10` i uruchamia instalator.
-Hasła SSH oraz sudo wpisuje właściciel wyłącznie w swoim Terminalu. Zegar i panel
-zostaną na chwilę zrestartowane. Skrypt zachowuje instalację sprzed OTA, weryfikuje
-podpis, tworzy kopię w `/var/backups/kadius/ota-*` i uruchamia pierwsze wydanie 1.2.0.
-Podczas instalacji wymagany jest działający panel HTTPS, 32-bitowy ARMv7, OpenSSL 3
-i przynajmniej 128 MiB wolnego miejsca w `/opt`.
+The installer makes a backup under `/var/backups/kadius/`, sets up the systemd units, and installs the first package. Run it once. Use the panel for later application updates.
 
-Przy instalacji bezpośrednio na Pi, po rozpakowaniu archiwum startowego i kontroli
-`sha256sum --check SHA256SUMS`:
+## Install or restore a release
 
-```bash
-sudo bash scripts/install-ota.sh ota-public.pem daytone-1.2.0.daytone
+1. In the panel, open **Device → App updates**.
+2. Select a `.daytone` package of up to 16 MiB and choose **Upload and install**. Confirm the restart.
+3. Once the panel returns, sign in if required and check the update status.
+4. To revert a working update, choose **Restore previous release** and confirm the displayed release. Restoring the original installation from before OTA can remove the update controls from the panel.
+
+The updater verifies the Ed25519 signature and payload hashes and checks the screen and web service after restart. It returns to the previous release if the new one fails the startup check. A systemd recovery unit restores the previous release after an interrupted transition. Hardware touch and playback should be checked separately.
+
+## Build packages for a self-managed device
+
+Use OpenSSL 3 and keep the private signing key outside the repository with mode 0600. Make a private backup. Only the public key goes to the Pi. A self-managed device will accept updates signed by its configured key.
+
+```sh
+key_dir="$HOME/.config/daytone"
+mkdir -p "$key_dir"
+chmod 700 "$key_dir"
+# Run the key generation only once, using unused output paths.
+(umask 077 && openssl genpkey -algorithm ED25519 -out "$key_dir/ota-private.pem")
+openssl pkey -in "$key_dir/ota-private.pem" -pubout -out "$key_dir/ota-public.pem"
+
+version=1.8.0
+python3 scripts/build-release.py --version "$version" \
+  --key "$key_dir/ota-private.pem" --public-key "$key_dir/ota-public.pem" \
+  --output "dist/daytone-$version.daytone"
 ```
 
-Instalator jest jednorazowy i odmawia nadpisania już skonfigurowanego OTA. Stare
-instalatory aplikacji odmawiają modyfikacji aktywnych wydań OTA. Kod aktualizatora
-i klucz publiczny są instalowane przez administratora, poza katalogiem wydań.
+The builder packages paths from `kadius_clock/` that match the application runtime allowlist. Each release contains a manifest and an Ed25519 signature. Use a clean checkout of the source you intend to ship and replace the example `version` with the release you are building.
 
-## Kolejne aktualizacje
+## Recover through SSH
 
-1. Zaloguj się do panelu HTTPS i otwórz **Urządzenie**.
-2. Wybierz otrzymaną paczkę `.daytone` (maksymalnie 16 MiB).
-3. Wybierz **Wgraj i zainstaluj**, potwierdź restart i zaczekaj na powrót panelu.
-4. Zaloguj się ponownie i odczytaj wynik w tej samej sekcji. Przy błędzie podpisu
-   obecna wersja pozostaje uruchomiona; po błędzie startu powraca poprzednia.
+If the panel is down, inspect `/opt/daytone/state.json` and the updater logs first. `recover` completes recovery of an interrupted transition. `rollback` deliberately restores the saved previous release. Running rollback after successful automatic recovery can switch back to the release you just left.
 
-**Przywróć poprzednią** wymaga potwierdzenia wskazanego wydania. Pierwsza zachowana
-wersja `baseline-*` pochodzi sprzed OTA, więc jej przywrócenie może usunąć z panelu
-sekcję aktualizacji. To zachowany, wcześniej działający kod, bez nowego protokołu
-potwierdzania ekranu; jego ręczny powrót nie deklaruje nowego testu gotowości UI.
-
-## Format wydania i zaufanie
-
-Paczka jest nieskompresowanym archiwum tar z `manifest.json`, podpisem Ed25519
-`manifest.sig` oraz zwykłymi plikami Pythona i zasobami WWW. Manifest zawiera wersję,
-protokół 1, cel `pi3-armhf-v1`, profil zależności `daytone-runtime-v1`, wymaganie
-Python `>=3.9` i sumy SHA-256 wszystkich plików. Nie zawiera konfiguracji ani danych.
-Podpis obejmuje dokładne bajty manifestu; weryfikacja używa systemowego OpenSSL
-`pkeyutl -verify -pubin -rawin` ([dokumentacja OpenSSL](https://docs.openssl.org/3.0/man1/openssl-pkeyutl/)).
-
-Aktualizator odrzuca dowiązania, ścieżki spoza aplikacji, duplikaty plików, urządzenia,
-pliki sparse, zbyt duże paczki/pliki, niezgodny profil, podpis lub sumy. Nie wykonuje
-skryptów instalacyjnych z paczki ani nie instaluje zależności. Wydanie wymagające
-nowego profilu systemu lub aktualizacji samego uprzywilejowanego aktualizatora
-wymaga osobnej instalacji administratora. Podpisany kod aplikacji jest kodem
-zaufanego wydawcy, a nie izolowanym pluginem.
-
-Klucz prywatny pozostaje na Macu:
-`~/.config/daytone/release-signing.pem`, uprawnienia 0600.
-Jego kopię należy zachować w prywatnym backupie. Na Pi trafia wyłącznie klucz
-publiczny `/etc/kadius/ota-public.pem`, chroniony przed zapisem konta `kadius`.
-Klucze nie są częścią repozytorium ani paczki aplikacji. Przykład budowy wydania:
-
-```bash
-.venv/bin/python scripts/build-release.py --version 1.2.1 \
-  --key "$HOME/.config/daytone/release-signing.pem" \
-  --public-key "$HOME/.config/daytone/release-signing.pub.pem" \
-  --openssl /opt/homebrew/opt/openssl@3/bin/openssl \
-  --output outputs/daytone-1.2.1.daytone
-```
-
-## Start, przerwanie i cofnięcie
-
-Wydania leżą w `/opt/daytone/releases`. Atomowy symlink `/opt/daytone/current`
-wskazuje aktywną wersję. `/opt/kadius/kadius_clock` wskazuje jej pakiet, dlatego
-istniejące usługi nadal korzystają ze swoich ścieżek i danych. Nowe pliki należą
-do roota; aplikacja nie może ich nadpisywać. Poprzednie wydania są zachowywane;
-automatyczne czyszczenie historii nie należy do pierwszej wersji.
-
-Przed przełączeniem zapisywany jest trwały dziennik z poprzednim i nowym wydaniem.
-Po restarcie usług aktualizator przez maksymalnie 60 s oczekuje trzech kolejnych
-potwierdzeń: świeży znacznik zapisany po rzeczywistym `present()` ekranu, zgodny PID
-zegara i katalog wydania oraz odpowiedź nowej wersji panelu przez zweryfikowane TLS.
-To potwierdza pętlę renderowania i dostępność WWW; nie zastępuje fizycznego odbioru
-dotyku, odsłuchu radia i Spotify przez właściciela.
-
-Brak gotowości przywraca poprzednie wydanie i restartuje zegar oraz panel. Dziennik
-pozostaje `pending` do udanego przywrócenia. Po przerwaniu procesu lub utracie
-zasilania `daytone-ota-recover` przywraca poprzednią wersję przed startem obu usług.
-Błąd odzyskania blokuje start aplikacji przez zależność systemd zamiast uruchamiać
-niepotwierdzoną wersję. Osobna usługa roota przyjmuje przez lokalne gniazdo tylko
-status, paczkę i przywracanie. Panel działa nadal jako `kadius`, bez dodatkowego sudo.
-Blokada procesu zapobiega równoczesnemu użyciu CLI i działającej usługi OTA.
-
-Administracyjny powrót, gdy panel jest niedostępny:
-
-```bash
+```sh
+sudo journalctl -b -u daytone-ota -u daytone-ota-recover
 sudo systemctl stop daytone-ota
 sudo python3 -I /usr/local/lib/daytone-ota/ota.py recover
-sudo python3 -I /usr/local/lib/daytone-ota/ota.py rollback
+# Run only for an intentional restore.
+# sudo python3 -I /usr/local/lib/daytone-ota/ota.py rollback
 sudo systemctl start daytone-ota
 ```
 
-`recover` służy tylko do przerwanej operacji; `rollback` przywraca zachowane poprzednie
-wydanie. Jeśli wcześniejsza operacja zakończyła się już automatycznym powrotem,
-najpierw odczytaj `/opt/daytone/state.json`, aby nie odwrócić tego powrotu. Dziennik
-jest administracyjny i nie zawiera kluczy ani haseł. Do całkowitego usunięcia OTA
-pozostaje oryginalny katalog `/opt/kadius/kadius_clock.pre-ota-baseline-*` i kopia
-instalatora; usunięcie integracji jest osobnym działaniem administratora.
-
-## Stan weryfikacji — 23 listopada 2026
-
-99 testów przeszło lokalnie, w tym prawdziwe podpisy Ed25519, walidacja paczek,
-cofnięcie, odzyskanie przerwanego przełączenia, brak miejsca, autoryzacja HTTP,
-limity przesyłania, protokół gniazda, wykluczanie operacji i warunki gotowości.
-Testy używają izolowanych katalogów i atrap restartu systemd. Stan `pending`
-symuluje przerwanie, nie rzeczywiste odcięcie zasilania. Sprawdzono lokalny panel
-w przeglądarce przy 390×844 i 1280×900; dane aktualizatora były testowe.
-
-Pierwsza instalacja, systemd na Pi, produkcyjne OTA, restart z `pending`, odsłuch
-i fizyczny odbiór ekranu pozostają niezweryfikowane. Dostęp SSH z Maca zakończył się
-odmową uwierzytelnienia. Karta Planban pozostaje In Progress do wdrożenia i odbioru.
+The active release is selected by `/opt/daytone/current`. Application services continue to use `/opt/kadius/kadius_clock`. The public verification key is installed at `/etc/kadius/ota-public.pem`. Configuration and runtime data are under `/etc/kadius/` and `/var/lib/kadius/`.
