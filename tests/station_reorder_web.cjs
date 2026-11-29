@@ -8,6 +8,11 @@ vm.runInContext(fs.readFileSync('kadius_clock/web_assets/app.js','utf8').split('
  assert.equal(get('#station-list').children[0].children[2].children[0].disabled,true);
  assert.equal(get('#station-list').children[2].children[2].children[1].disabled,true);
  assert.match(get('#station-list').children[1].children[2].children[0].attrs['aria-label'],/Beta/);
+ vm.runInContext("language='en';renderStations();",context);
+ assert.equal(get('#station-list').children[1].children[2].children[0].attrs['aria-label'],'Move up: Beta');
+ assert.equal(vm.runInContext("pick(apiMessage({code:'password_invalid',error:'Nieprawidłowe hasło'}))",context),'Incorrect password.');
+ vm.runInContext("language='pl';renderStations();",context);
+
  let resolve,requests=[];context.fetch=(path,options)=>{requests.push([path,options]);return new Promise(r=>resolve=r);};
  const pending=vm.runInContext(`moveStation('b',-1)`,context);
  assert.equal(get('#add').disabled,true);
@@ -24,10 +29,10 @@ vm.runInContext(fs.readFileSync('kadius_clock/web_assets/app.js','utf8').split('
  get('#station-dialog').open=true;
  context.fetch=async()=>({ok:false,status:500,json:async()=>({error:'Reload failed'})});
  const failure=await vm.runInContext(`stationConflict({status:409})`,context);
- assert.equal(get('#station-dialog').open,false);assert.match(failure,/Nie udało się/);
+ assert.equal(get('#station-dialog').open,false);assert.match(failure[0],/Nie udało się/);
  get('#station-dialog').open=true;
  context.fetch=async()=>({ok:true,json:async()=>({revision:10,stations:[]})});
  const success=await vm.runInContext(`stationConflict({status:409})`,context);
- assert.equal(get('#station-dialog').open,false);assert.match(success,/Odczytano aktualną/);
+ assert.equal(get('#station-dialog').open,false);assert.match(success[0],/Odczytano aktualną/);
  console.log('PASS: boundary buttons, accessible names, complete revisioned order, concurrent guard, success unlock, 409 refresh and dialog close before reload.');
 })().catch(error=>{console.error(error);process.exit(1);});

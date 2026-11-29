@@ -88,7 +88,9 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(upstream_requests), 2)
                 result = await self.client.get(path, params={'q': 'Awaria'}, headers=self.headers)
                 self.assertEqual(result.status, 502)
-                self.assertIn('dodaj stację ręcznie', (await result.json())['error'])
+                payload = await result.json()
+                self.assertEqual(payload['code'], 'catalog_unavailable')
+                self.assertIn('dodaj stację ręcznie', payload['error'])
 
         station = {key: page['stations'][0][key] for key in ('name', 'url', 'cover')}
         result = await self.client.post('/api/stations', json=dict(station, revision=1),
@@ -299,8 +301,11 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(8):
             response = await self.client.post('/api/login', json={'password': 'wrong'}, headers=self.headers)
             self.assertEqual(response.status, 401)
+            self.assertEqual(await response.json(),
+                             {'error': 'Nieprawidłowe hasło', 'code': 'password_invalid'})
         response = await self.client.post('/api/login', json={'password': PASSWORD}, headers=self.headers)
         self.assertEqual(response.status, 429)
+        self.assertEqual((await response.json())['code'], 'login_throttled')
 
     async def test_station_crud_revision_and_confirmation(self):
         await self.login()

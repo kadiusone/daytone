@@ -24,6 +24,16 @@ COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 
 
+def http_problem(exception, code, text):
+    problem = exception(text=text)
+    problem.daytone_code = code
+    return problem
+
+
+def error_response(status, code, message):
+    return web.json_response({'error': message, 'code': code}, status=status)
+
+
 def service_states():
     units = ['kadius-clock', 'mpd', 'kadius-soloist']
     try:
@@ -53,12 +63,12 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         try:
             peer = ipaddress.ip_address(request.remote or '')
             if not (peer.is_private or peer.is_loopback) or request.host.lower() not in hosts:
-                raise web.HTTPForbidden(text='Niedozwolony adres urządzenia')
+                raise http_problem(web.HTTPForbidden, 'host_forbidden', 'Niedozwolony adres urządzenia')
             if secure and not request.secure:
-                raise web.HTTPForbidden(text='Wymagane HTTPS')
+                raise http_problem(web.HTTPForbidden, 'https_required', 'Wymagane HTTPS')
             if request.method not in ('GET', 'HEAD'):
                 if request.headers.get('Origin') != f'{request.scheme}://{request.host}':
-                    raise web.HTTPForbidden(text='Niedozwolone źródło żądania')
+                    raise http_problem(web.HTTPForbidden, 'origin_forbidden', 'Niedozwolone źródło żądania')
                 expected_type = ('application/octet-stream' if request.path == '/api/ota/install'
                                  and request.method == 'POST' else 'application/json')
                 if request.content_type != expected_type:
@@ -79,20 +89,23 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     response = await handler(request)
                     return decorate(response)
                 if not session:
-                    raise web.HTTPUnauthorized(text='Zaloguj się ponownie')
+                    raise http_problem(web.HTTPUnauthorized, 'session_required', 'Zaloguj się ponownie')
                 if request.method not in ('GET', 'HEAD') and not hmac.compare_digest(
                         request.headers.get('X-CSRF-Token', ''), session['csrf']):
-                    raise web.HTTPForbidden(text='Nieprawidłowe potwierdzenie sesji')
+                    raise http_problem(web.HTTPForbidden, 'csrf_invalid', 'Nieprawidłowe potwierdzenie sesji')
                 request['session'] = session
             response = await handler(request)
         except (StationConflict, PreferencesConflict, AccessConflict) as exc:
-            response = web.json_response({'error': str(exc)}, status=409)
+            response = error_response(409, 'settings_conflict', str(exc))
         except web.HTTPException as exc:
-            response = web.json_response({'error': exc.text if exc.status < 500 else 'Błąd usługi'}, status=exc.status)
+            if exc.status >= 500:
+                response = error_response(exc.status, 'service_error', 'Błąd usługi')
+            else:
+                response = error_response(exc.status, getattr(exc, 'daytone_code', f'http_{exc.status}'), exc.text)
         except (ValueError, KeyError, TypeError):
-            response = web.json_response({'error': 'Sprawdź pola formularza i odczytaj aktualne dane.'}, status=400)
+            response = error_response(400, 'request_invalid', 'Sprawdź pola formularza i odczytaj aktualne dane.')
         except OSError:
-            response = web.json_response({'error': 'Nie zapisano danych. Sprawdź dostępność urządzenia.'}, status=503)
+            response = error_response(503, 'save_failed', 'Nie zapisano danych. Sprawdź dostępność urządzenia.')
         return decorate(response)
 
     def decorate(response):
@@ -127,16 +140,16 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         peer = request.remote
         window, count = attempts.get(peer, (now, 0))
         if count >= 8 or sum(v[1] for v in attempts.values()) >= 32 or login_gate.locked():
-            raise web.HTTPTooManyRequests(text='Za dużo prób. Spróbuj ponownie za 10 minut.')
+            raise http_problem(web.HTTPTooManyRequests, 'login_throttled', 'Za dużo prób. Spróbuj ponownie za 10 minut.')
         attempts[peer] = (window, count + 1)
         data = await body(request)
         async with login_gate:
             valid = await asyncio.to_thread(verify_password, data.get('password'), policy['password'])
         if not valid:
-            raise web.HTTPUnauthorized(text='Nieprawidłowe hasło')
+            raise http_problem(web.HTTPUnauthorized, 'password_invalid', 'Nieprawidłowe hasło')
         attempts.pop(peer, None)
         if access.read()['revision'] != policy['revision']:
-            raise web.HTTPConflict(text='Dostęp zmienił się. Spróbuj ponownie.')
+            raise http_problem(web.HTTPConflict, 'access_changed', 'Dostęp zmienił się. Spróbuj ponownie.')
         return new_session(policy, authenticated=True)
 
     def new_session(policy, authenticated):
@@ -181,16 +194,15 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         offset = int(request.query.get('offset', '0'))
         if (not 2 <= len(name) <= 100 or any(ord(char) < 32 for char in name)
                 or country not in ('PL', '') or not 0 <= offset <= MAX_OFFSET or offset % PAGE_SIZE):
-            raise web.HTTPBadRequest(text='Wpisz nazwę stacji od 2 do 100 znaków i wybierz poprawny kraj.')
+            raise http_problem(web.HTTPBadRequest, 'catalog_query_invalid', 'Wpisz nazwę stacji od 2 do 100 znaków i wybierz poprawny kraj.')
         if catalog_gate.locked():
-            raise web.HTTPTooManyRequests(text='Trwa wyszukiwanie. Spróbuj za chwilę.')
+            raise http_problem(web.HTTPTooManyRequests, 'catalog_busy', 'Trwa wyszukiwanie. Spróbuj za chwilę.')
         async with catalog_gate:
             try:
                 result = await search_stations(name, country, offset, f'Daytone/{VERSION}')
             except CatalogUnavailable:
-                return web.json_response(
-                    {'error': 'Katalog jest chwilowo niedostępny. Spróbuj ponownie lub dodaj stację ręcznie.'},
-                    status=502)
+                return error_response(502, 'catalog_unavailable',
+                                      'Katalog jest chwilowo niedostępny. Spróbuj ponownie lub dodaj stację ręcznie.')
         return web.json_response(result)
 
     async def station_order(request):
@@ -240,7 +252,8 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         raw = await asyncio.to_thread(read_json, state_dir / 'status.json', {})
         if not isinstance(raw, dict):
             raw = {}
-        safe = {k: raw.get(k) for k in ('source', 'state', 'title', 'artist', 'volume', 'station_id', 'updated_at', 'wifi')}
+        safe = {k: raw.get(k) for k in ('source', 'state', 'title', 'title_key', 'artist', 'artist_key',
+                                             'volume', 'station_id', 'updated_at', 'wifi')}
         safe.update(version=ota_client.version(VERSION), fresh=isinstance(raw.get('updated_at'), (float, int))
                     and 0 <= time.time() - raw['updated_at'] < 15,
                     services=await asyncio.to_thread(service_states))
@@ -256,7 +269,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
 
     async def ota_install(request):
         if upload_gate.locked():
-            raise web.HTTPConflict(text='Inna paczka jest już przesyłana.')
+            raise http_problem(web.HTTPConflict, 'upload_busy', 'Inna paczka jest już przesyłana.')
         if request.content_length is not None and request.content_length > ota_client.MAX_PACKAGE:
             raise web.HTTPRequestEntityTooLarge(max_size=ota_client.MAX_PACKAGE,
                                                 actual_size=request.content_length)
@@ -271,7 +284,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             try:
                 await asyncio.wait_for(receive(), timeout=60)
             except asyncio.TimeoutError:
-                raise web.HTTPRequestTimeout(text='Przesyłanie paczki trwało zbyt długo.')
+                raise http_problem(web.HTTPRequestTimeout, 'upload_timeout', 'Przesyłanie paczki trwało zbyt długo.')
             if not data:
                 raise ValueError('Pusta paczka')
             result = await asyncio.to_thread(ota_client.request, 'install', bytes(data))

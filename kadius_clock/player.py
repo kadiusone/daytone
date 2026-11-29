@@ -116,7 +116,7 @@ class Player:
             except (OSError, ValueError):
                 station_error = "Nie można odczytać listy stacji. Zachowano konfigurację."
         self.data = {"source": "spotify", "state": "stopped", "title": "Wybierz Daytone w Spotify",
-                     "artist": "Spotify Connect • Premium", "cover_url": "", "art": None, "art_color": None,
+                     "title_key": "spotify_select", "artist": "Spotify Connect • Premium", "artist_key": None, "cover_url": "", "art": None, "art_color": None,
                      "station": 0 if stations else None, "stations": stations, "stations_error": station_error,
                      "volume": 50, "error": "", "poll_error": "", "weather": {},
                      "station_play_error": "", "station_retry": None, "stations_pending": False,
@@ -168,7 +168,7 @@ class Player:
             return
         self.next_status = time.monotonic() + 3
         state = self.snapshot()
-        safe = {key: state[key] for key in ("source", "state", "title", "artist", "volume", "station_id")}
+        safe = {key: state[key] for key in ("source", "state", "title", "title_key", "artist", "artist_key", "volume", "station_id")}
         safe['wifi'] = state['wifi']
         safe.update(updated_at=time.time(), version="1.1.0")
         try:
@@ -205,7 +205,9 @@ class Player:
                 if not self.demo:
                     self.mpd.commands(("stop",))
                 changes.update(state="stopped", title=new["name"] if new else "Wybierz stację" if stations else
-                               "Brak stacji radiowych", artist="", cover_url=new.get("cover", "") if new else "")
+                               "Brak stacji radiowych",
+                               title_key=None if new else "radio_select" if stations else "radio_empty",
+                               artist="", cover_url=new.get("cover", "") if new else "")
             else:
                 changes["cover_url"] = new.get("cover", "")
                 if state["title"] == old["name"]:
@@ -214,7 +216,7 @@ class Player:
                     changes["artist"] = new["name"]
         elif state["source"] == "radio":
             changes.update(state="stopped", title="Wybierz stację" if stations else "Brak stacji radiowych",
-                           artist="", cover_url="")
+                           title_key="radio_select" if stations else "radio_empty", artist="", cover_url="")
         elif selected is None:
             changes["station"] = 0 if stations else None
         self.update(**changes)
@@ -234,11 +236,14 @@ class Player:
                 self.data.update(EMPTY_SPOTIFY_SAMPLE)
                 if self.demo:
                     self.data["spotify_commands"] = SPOTIFY_COMMANDS
+            for field in ("title", "artist"):
+                if field in kwargs:
+                    kwargs.setdefault(field + "_key", None)
             self.data.update(kwargs)
 
     def start(self):
         if self.demo:
-            self.update(title="A moment of calm", artist="Daytone / demo interfejsu", state="playing",
+            self.update(title="A moment of calm", artist="Daytone / demo interfejsu", artist_key="demo_artist", state="playing",
                         weather={"temperature_2m": 8, "apparent_temperature": 6, "weather_code": 2,
                                  "wind_speed_10m": 11, "fetched_at": time.time()})
             return
@@ -307,10 +312,10 @@ class Player:
                 state = self.snapshot()
                 index = self.station_index(value, state)
                 station = state["stations"][index]
-                self.update(source="radio", station=index, title=station["name"], artist="Radio internetowe",
+                self.update(source="radio", station=index, title=station["name"], artist="Radio internetowe", artist_key="internet_radio",
                             state="playing", station_play_error="", station_retry=None)
             elif action == "spotify":
-                self.update(source="spotify", title="A moment of calm", artist="Daytone / demo interfejsu")
+                self.update(source="spotify", title="A moment of calm", artist="Daytone / demo interfejsu", artist_key="demo_artist")
             elif action == "toggle":
                 self.update(state="paused" if self.snapshot()["state"] == "playing" else "playing")
             elif action == "seek":
@@ -425,7 +430,7 @@ class Player:
                 self.source_service("stop")  # Never play radio if Spotify could not be stopped.
                 self.connect_enabled = False
                 self.update(source="radio", station=index, state="stopped", title=station["name"],
-                            artist="Radio internetowe", cover_url=station.get("cover", ""))
+                            artist="Radio internetowe", artist_key="internet_radio", cover_url=station.get("cover", ""))
                 self.mpd.station(station["url"], state["volume"])
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 self.update(station_play_error="Nie udało się połączyć ze stacją.", station_retry=station["id"])
@@ -437,7 +442,7 @@ class Player:
             self.last_connect_event = None
             self.source_service("start")
             self.connect_enabled = True
-            self.update(source="spotify", state="stopped", title="Wybierz Daytone w Spotify",
+            self.update(source="spotify", state="stopped", title="Wybierz Daytone w Spotify", title_key="spotify_select",
                         artist="Spotify Connect • Premium", cover_url="", station_play_error="", station_retry=None, poll_error="",
                         **EMPTY_SPOTIFY_SAMPLE)
             self.next_api = 0
@@ -447,7 +452,7 @@ class Player:
             else:
                 self.source_service("stop")  # Spotify button re-enables discovery.
                 self.connect_enabled = False
-            self.update(state="stopped", title="Odtwarzanie zatrzymane", cover_url="", **EMPTY_SPOTIFY_SAMPLE)
+            self.update(state="stopped", title="Odtwarzanie zatrzymane", title_key="playback_stopped", cover_url="", **EMPTY_SPOTIFY_SAMPLE)
         elif action == "toggle":
             if state["source"] == "radio":
                 # Live streams have no meaningful pause/seek: stop and reconnect.
@@ -525,6 +530,7 @@ class Player:
             event_state = event.get("state", "stopped")
             sample = state["playback_progress"]
             fields = dict(state=event_state, title=event.get("title") or "Wybierz Daytone w Spotify",
+                          title_key=None if event.get("title") else "spotify_select",
                           artist=event.get("artist") or "Spotify Connect • Premium",
                           cover_url=event.get("cover", ""), volume=event.get("volume", state["volume"]))
             event_item = media_id(event.get("track_id"))
