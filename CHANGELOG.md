@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.2 — 2026-11-30
+
+- Switch the touchscreen player between Polish and English under **More → Player language** or in the web panel under **Display and night → Player language**.
+- Both controls save the same setting on the Pi. The web panel retains its own per-browser language preference.
+
 ## 1.8.1 — 2026-11-30
 
 - Find the web panel's current LAN address and port under **More → Web panel** on the touchscreen, in both Radio and Spotify modes.
