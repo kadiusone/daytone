@@ -23,7 +23,7 @@ from .stations import StationStore, StationConflict
 from . import ota_client
 from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.8.2'
+VERSION = '1.8.3'
 COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 

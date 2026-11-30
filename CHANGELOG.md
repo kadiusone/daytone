@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.3 — 2026-11-30
+
+- Group touchscreen settings in the web panel and place their save and reload controls inside the same card.
+- Reloading touchscreen settings preserves unsaved edits to the player language and clock appearance.
+- Improve spacing between fields and actions in the player language, clock appearance, panel access, and update forms.
+
 ## 1.8.2 — 2026-11-30
 
 - Switch the touchscreen player between Polish and English under **More → Player language** or in the web panel under **Display and night → Player language**.
