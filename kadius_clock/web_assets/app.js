@@ -44,6 +44,7 @@ const englishCopy={
  "Stacja usunięta.": "Station deleted.",
  "Ustawienia zapisane.": "Settings saved.",
  "Wygląd zegara zapisany.": "Clock appearance saved.",
+ "Język odtwarzacza zapisany.": "Player language saved.",
  "Brak": "None",
  "Instalacja sprzed OTA": "Installation before OTA",
  "Aktualizator gotowy.": "Updater ready.",
@@ -167,7 +168,7 @@ function initLanguage(){
 let csrf='', stations={revision:0,stations:[]}, preferences={}, editing=null, deleting=null, formRevision=0, timer;
 let ota={available:false,busy:false}, otaSending=false;
 let access={}, panelPasswordRequired=true, stationSaving=false;
-let saverAppearance;
+let saverAppearance, touchscreenLanguage;
 async function api(path,method='GET',body,retry=true,signal){
  const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(csrf)headers['X-CSRF-Token']=csrf;
  const response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',signal});
@@ -306,7 +307,7 @@ async function toggleFavorite(station){
   if(row)row.querySelector('[aria-pressed]').focus();else $('#add').focus();
  }
 }
-async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');await loadSaverAppearance();}
+async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');await Promise.all([loadSaverAppearance(),loadTouchscreenLanguage()]);}
 const playbackCopy={
  spotify_select:'Select Daytone in Spotify',
  radio_select:'Choose a station',
@@ -331,6 +332,37 @@ $('#add').onclick=()=>openStation(null);$('#cancel').onclick=()=>$('#station-dia
 $('#station-form').onsubmit=async event=>{event.preventDefault();if(stationSaving)return;const form=event.currentTarget;const body={revision:formRevision};for(const key of ['name','url','cover'])body[key]=form.elements[key].value.trim();setStationSaving(true);try{stations=await api(editing?`/api/stations/${editing.id}`:'/api/stations',editing?'PATCH':'POST',body);renderStations();$('#station-dialog').close();notice(translate(editing?'Zmiany zapisane.':'Stacja dodana.'));}catch(error){const message=await stationConflict(error);if(error.status===409)notice(joinCopy(message,translate('Formularz zamknięty; otwórz go ponownie.')));else writeCopy($('#station-error'),message);}finally{setStationSaving(false);}};
 $('#delete-form').onsubmit=async event=>{event.preventDefault();if(stationSaving)return;setStationSaving(true);try{stations=await api(`/api/stations/${deleting.id}`,'DELETE',{revision:formRevision,confirm:deleting.id});renderStations();$('#delete-dialog').close();notice(translate('Stacja usunięta.'));}catch(error){const message=await stationConflict(error);if(error.status===409)notice(joinCopy(message,translate('Formularz zamknięty; otwórz go ponownie.')));else writeCopy($('#delete-error'),message);}finally{setStationSaving(false);}};
 $('#settings-form').onsubmit=async event=>{event.preventDefault();const button=event.submitter;button.disabled=true;const form=event.currentTarget;const body={revision:preferences.revision,saver_enabled:form.elements.saver_enabled.checked,protection_enabled:form.elements.protection_enabled.checked,blank_after_minutes:Number(form.elements.blank_after_minutes.value),saver_seconds:Number(form.elements.saver_seconds.value)};for(const key of ['station_layout','night_start','night_end','night_mode'])body[key]=form.elements[key].value;for(const key of ['day_percent','night_percent','saver_day_percent','saver_night_percent'])body[key]=Number(form.elements[key].value);try{preferences=await api('/api/settings','PUT',body);writeCopy($('#settings-error'),'');notice(translate('Ustawienia zapisane.'));}catch(error){writeCopy($('#settings-error'),failureCopy(error));}finally{button.disabled=false;}};
+async function loadTouchscreenLanguage(){
+ const form=$('#touchscreen-language-form'),select=form.elements.language;
+ const button=form.querySelector('button'),error=$('#touchscreen-language-error');
+ select.disabled=button.disabled=true;
+ try{
+  touchscreenLanguage=await api('/api/touchscreen-language');
+  select.value=touchscreenLanguage.language;
+  writeCopy(error,'');
+  select.disabled=button.disabled=false;
+ }catch(failure){writeCopy(error,failureCopy(failure));}
+}
+$('#touchscreen-language-form').onsubmit=async event=>{
+ event.preventDefault();
+ const form=event.currentTarget,select=form.elements.language,button=event.submitter;
+ const error=$('#touchscreen-language-error');
+ if(!touchscreenLanguage||select.disabled)return;
+ select.disabled=button.disabled=true;
+ try{
+  touchscreenLanguage=await api('/api/touchscreen-language','PUT',{
+   revision:touchscreenLanguage.revision,language:select.value
+  });
+  writeCopy(error,'');
+  notice(translate('Język odtwarzacza zapisany.'));
+ }catch(failure){
+  if(failure.status===409){
+   touchscreenLanguage=null;
+   await loadTouchscreenLanguage();
+  }
+  writeCopy(error,failureCopy(failure));
+ }finally{select.disabled=button.disabled=!touchscreenLanguage;}
+};
 async function loadSaverAppearance(){
  const form=$('#saver-appearance-form'),error=$('#saver-appearance-error');
  try{

@@ -15,7 +15,8 @@ from zoneinfo import ZoneInfo
 from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
-from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, Preferences, PreferencesConflict
+from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
+from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
 from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
@@ -85,6 +86,8 @@ class UI:
         self.reorder_pending_id = None
         self.full_player = False
         self.more_open = False
+        self.language = player.snapshot()["touchscreen_language"]
+        self.language_error = ""
         self.settings_path = None if player.demo else Path(cfg["state_dir"]) / DISPLAY_FILE
         self.preferences_document = player.snapshot()["display_settings"]
         self.display_settings = {k: self.preferences_document[k] for k in ("saver_enabled", "saver_seconds")}
@@ -150,6 +153,14 @@ class UI:
             self.clock_surfaces.popitem(last=False)
         return surface
 
+    def tr(self, label):
+        if self.language["language"] == "en":
+            prefix = "Błąd Spotify API: "
+            if label.startswith(prefix):
+                return "Spotify API error: " + label[len(prefix):]
+            return ENGLISH.get(label, label)
+        return label
+
     def button(self, rect, label, action, value=None, selected=False, enabled=True):
         pg = self.pg
         rect = pg.Rect(rect)
@@ -182,7 +193,7 @@ class UI:
                 if action in ("previous", "next"):
                     pg.draw.rect(self.canvas, color, (x + direction * 12 - 2, y - 11, 4, 22))
         else:
-            label = self.fit_text(label, 18, rect.width - 24)
+            label = self.fit_text(self.tr(label), 18, rect.width - 24)
             label_surface = self.fonts[18].render(label, True, color)
             label_rect = label_surface.get_rect(center=rect.center)
             self.canvas.blit(label_surface, label_rect)
@@ -262,16 +273,24 @@ class UI:
     def track_text(self, state):
         title, artist = state["title"], state["artist"]
         if state["source"] == "spotify":
-            if state["state"] != "playing" and title in ("Wybierz Daytone w Spotify", "Odtwarzanie zatrzymane", ""):
+            if state["state"] != "playing" and (
+                not title or state.get("title_key") in ("spotify_select", "playback_stopped")
+            ):
                 title = "Naciśnij SPOTIFY" if title == "Odtwarzanie zatrzymane" else "Wybierz Daytone"
                 artist = "aby połączyć" if state["title"] == "Odtwarzanie zatrzymane" else "w Spotify"
+                return self.tr(title), self.tr(artist)
             elif artist == "Spotify Connect • Premium":
                 artist = ""
         elif artist in (title, "Radio internetowe"):
             artist = ""
+        if state.get("title_key") in ("radio_select", "radio_empty"):
+            title = self.tr(title)
+        if state.get("artist_key") == "demo_artist":
+            artist = self.tr(artist)
         return title, artist
 
     def status_panel(self, rect, message, color, retry=None, busy=False):
+        message = self.tr(message)
         pg = self.pg
         rect = pg.Rect(rect)
         pg.draw.rect(self.canvas, PANEL, rect, border_radius=8)
@@ -318,7 +337,7 @@ class UI:
         position = sample.position(tick)
         self.pg.draw.rect(self.canvas, PANEL, (x, y, width, 5), border_radius=2)
         if position is None:
-            self.text("Pozycja nieaktualna", (x, y + 9), 16, MUTED)
+            self.text(self.tr("Pozycja nieaktualna"), (x, y + 9), 16, MUTED)
             return
         rect = self.pg.Rect(x, y - 22, width + 1, 48)
         identity = (sample.item_id, sample.device_id, sample.duration_ms)
@@ -357,17 +376,23 @@ class UI:
     def draw_more_menu(self, state):
         self.station_logos.request(())
         self.canvas.fill(BG)
-        self.text("Więcej opcji", (28, 28), 28)
+        self.text(self.tr("Więcej opcji"), (28, 28), 28)
         self.pg.draw.rect(self.canvas, PANEL, (28, 92, 744, 156), border_radius=16)
-        self.text("Panel WWW", (52, 110), 20)
+        self.text(self.tr("Panel WWW"), (52, 110), 20)
         if state["panel_url"]:
             self.text(state["panel_url"], (52, 146), 32, ACCENT, 696)
-            self.text("Otwórz ten adres na urządzeniu w tej samej sieci.", (52, 200), 18, MUTED, 696)
+            self.text(self.tr("Otwórz ten adres na urządzeniu w tej samej sieci."), (52, 200), 18, MUTED, 696)
         else:
-            self.text("Panel WWW jest niedostępny w sieci lokalnej.", (52, 146), 22, MUTED, 696)
+            self.text(self.tr("Panel WWW jest niedostępny w sieci lokalnej."), (52, 146), 22, MUTED, 696)
+        self.text(self.tr("Język odtwarzacza"), (28, 286), 22)
+        for index, language in enumerate(TOUCHSCREEN_LANGUAGES):
+            self.button((540 + index * 120, 267, 112, 58), language.upper(),
+                        "touchscreen_language", language, selected=language == self.language["language"])
+        if self.language_error:
+            self.text(self.tr(self.language_error), (28, 337), 18, ERROR, 744)
         if state["source"] == "spotify":
             enabled = not state["busy"] and not state.get("audio_pending")
-            self.button((28, 280, 440, 64), "Zatrzymaj Spotify", "stop", enabled=enabled)
+            self.button((332, 386, 440, 64), "Zatrzymaj Spotify", "stop", enabled=enabled)
         self.button((28, 386, 174, 64), "Wróć", "more_cancel")
 
     def _draw_header_icons(self):
@@ -382,7 +407,7 @@ class UI:
         pg.draw.circle(self.canvas, PANEL, (667, 24), 7)
 
     def display_clock_preferences(self, state):
-        self.text("Zegar wygaszacza", (28, 28), 28)
+        self.text(self.tr("Zegar wygaszacza"), (28, 28), 28)
         saved = state["saver_appearance"]
         draft = self.clock_draft
         for index, (style, label) in enumerate(zip(CLOCK_STYLES, ("Klasyczny", "Duży", "Z pogodą", "Retro LED"))):
@@ -390,7 +415,7 @@ class UI:
                         selected=draft["style"] == style)
         self.button((28, 186, 310, 52), "Bursztynowy zegar nocą", "clock_amber", selected=draft["night_amber"])
         if draft != saved and not self.clock_error:
-            self.text("Niezapisane zmiany", (28, 65), 16, AMBER)
+            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, AMBER)
         error = self.clock_error or state["saver_appearance_error"]
         if error:
             self.status_panel((214, 414, 372, 56), error, ERROR)
@@ -399,16 +424,16 @@ class UI:
                     enabled=draft["revision"] == saved["revision"] and not state["saver_appearance_error"])
 
     def display_preferences(self, preferences_error, busy):
-        self.text("Wygląd ekranu", (28, 28), 28)
+        self.text(self.tr("Wygląd ekranu"), (28, 28), 28)
         for page, label in enumerate(("Ogólne", "Jasność", "Ochrona", "Stacje")):
             self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
                         selected=page == self.settings_page)
         if self.settings_page == 0:
-            self.text("Wygaszacz: zegar lub okładka", (28, 104), 24, TEXT, 540)
+            self.text(self.tr("Wygaszacz: zegar lub okładka"), (28, 104), 24, TEXT, 540)
             enabled = self.settings_draft["saver_enabled"]
             self.button((588, 92, 184, 48), "Włączony" if enabled else "Wyłączony",
                         "saver_enabled", selected=enabled)
-            self.text("Po bezczynności", (28, 166), 18, MUTED)
+            self.text(self.tr("Po bezczynności"), (28, 166), 18, MUTED)
             for index, seconds in enumerate(SAVER_TIMEOUTS):
                 label = f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
                 self.button((28 + index * 190, 196, 174, 56), label, "saver_seconds", seconds,
@@ -416,36 +441,36 @@ class UI:
             brightness = (("day_percent", "Jasność obsługi w dzień", 266),
                           ("night_percent", "Jasność obsługi w nocy", 326))
         elif self.settings_page == 1:
-            self.text("Jasność wygaszacza", (28, 104), 24)
+            self.text(self.tr("Jasność wygaszacza"), (28, 104), 24)
             brightness = (("saver_day_percent", "W dzień", 166),
                           ("saver_night_percent", "W nocy", 236))
             self.button((28, 321, 248, 48), "Styl zegara", "clock_settings")
-            self.wrapped_text("Pora dnia według harmonogramu nocy. Pierwszy dotyk przywraca jasność obsługi.",
+            self.wrapped_text(self.tr("Pora dnia według harmonogramu nocy. Pierwszy dotyk przywraca jasność obsługi."),
                               (298, 323), 16, 474, MUTED)
         elif self.settings_page == 2:
             brightness = ()
             enabled = self.settings_draft["protection_enabled"]
-            self.text("Ochrona wyświetlacza", (28, 104), 24)
+            self.text(self.tr("Ochrona wyświetlacza"), (28, 104), 24)
             self.button((588, 92, 184, 48), "Włączona" if enabled else "Wyłączona",
                         "protection_enabled", selected=enabled)
-            self.text("Całkowite wygaszenie bez dotyku", (28, 178), 20)
+            self.text(self.tr("Całkowite wygaszenie bez dotyku"), (28, 178), 20)
             for index, minutes in enumerate(BLANK_TIMEOUTS):
                 self.button((28 + index * 150, 220, 144, 52), "Nigdy" if not minutes else f"{minutes} min",
                             "blank_after_minutes", minutes, selected=minutes == self.settings_draft["blank_after_minutes"],
                             enabled=enabled)
-            self.wrapped_text("Przesuwa zegar i okładkę co minutę. Podczas muzyki pozostaje okładka; pełne wygaszenie dotyczy pauzy/stopu. Dotyk budzi ekran.",
+            self.wrapped_text(self.tr("Przesuwa zegar i okładkę co minutę. Podczas muzyki pozostaje okładka; pełne wygaszenie dotyczy pauzy/stopu. Dotyk budzi ekran."),
                               (28, 300), 18, 744, MUTED)
-            self.text("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia.", (28, 362), 16, MUTED, 744)
+            self.text(self.tr("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia."), (28, 362), 16, MUTED, 744)
         else:
             brightness = ()
-            self.text("Układ stacji radiowych", (28, 104), 24)
+            self.text(self.tr("Układ stacji radiowych"), (28, 104), 24)
             descriptions = ('Lista · logo i nazwa', 'Kafelki · 6 stacji', 'Gęste kafelki · 12 stacji')
             for index, ((key, _, _, _), label) in enumerate(zip(STATION_LAYOUTS, descriptions)):
                 self.button((28, 152 + index * 68, 744, 56), label, 'settings_station_layout', key,
                             selected=key == self.settings_draft['station_layout'])
-            self.text('Układ można też zmienić bezpośrednio na liście stacji.', (28, 368), 18, MUTED, 744)
+            self.text(self.tr('Układ można też zmienić bezpośrednio na liście stacji.'), (28, 368), 18, MUTED, 744)
         for key, label, y in brightness:
-            self.text(label, (28, y + 12), 18, width=228)
+            self.text(self.tr(label), (28, y + 12), 18, width=228)
             rect = self.pg.Rect(266, y, 350, 48)
             percent = self.settings_draft[key]
             left, right = rect.left + 12, rect.right - 12
@@ -460,9 +485,9 @@ class UI:
             self.button((674, y, 98, 48), "Trwa…" if active else "Podgląd", "brightness_preview", key,
                         selected=active)
         if self.settings_draft != self.settings_saved:
-            self.text("Niezapisane zmiany", (28, 65), 16, AMBER)
+            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, AMBER)
         if self.brightness_preview:
-            self.text("Tymczasowy podgląd · 5 s", (28, 388), 16, ACCENT)
+            self.text(self.tr("Tymczasowy podgląd · 5 s"), (28, 388), 16, ACCENT)
         error = self.settings_error or self.preview_error or preferences_error
         if error:
             self.status_panel((214, 414, 372, 56), error, ERROR)
@@ -526,7 +551,7 @@ class UI:
 
     def stations(self, state):
         if self.favorite_mode:
-            self.text("Oznacz stacje", (300, 24), 16, MUTED)
+            self.text(self.tr("Oznacz stacje"), (300, 24), 16, MUTED)
             self.button((414, 10, 62, 48), "✓", "favorite_mode", selected=True)
         else:
             self.button((300, 10, 112, 48), 'Gotowe' if self.reorder_mode else 'Kolejność',
@@ -573,11 +598,11 @@ class UI:
             else:
                 self.station_card(rect, station, selected, playing)
         if not stations and self.favorites_only:
-            self.text("Brak ulubionych stacji.", (28, 180), 24, MUTED, 744)
+            self.text(self.tr("Brak ulubionych stacji."), (28, 180), 24, MUTED, 744)
             self.button((28, 225, 248, 48), "Wróć do wszystkich", "favorite_filter", False)
         elif not stations:
-            self.text("Nie dodano jeszcze żadnej stacji.", (28, 180), 24, MUTED, 744)
-            self.text("Dodaj je w panelu WWW.", (28, 220), 20, MUTED, 744)
+            self.text(self.tr("Nie dodano jeszcze żadnej stacji."), (28, 180), 24, MUTED, 744)
+            self.text(self.tr("Dodaj je w panelu WWW."), (28, 220), 20, MUTED, 744)
         if pages > 1:
             self.button((28, 414, 124, 48), "Wstecz", "page", -1, enabled=self.page > 0)
             self.button((648, 414, 124, 48), "Dalej", "page", 1, enabled=self.page < pages - 1)
@@ -585,8 +610,8 @@ class UI:
 
     def station_order(self, state):
         self.station_logos.request(())
-        self.text('Kolejność stacji', (28, 86), 28)
-        self.text('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.', (28, 118), 16, MUTED, 660)
+        self.text(self.tr('Kolejność stacji'), (28, 86), 28)
+        self.text(self.tr('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.'), (28, 118), 16, MUTED, 660)
         self.button((708, 80, 64, 48), 'Wróć', 'reorder_mode', enabled=not state['reorder_pending'])
         records = state['stations']
         if self.reorder_pending_id and not state['reorder_pending']:
@@ -610,7 +635,7 @@ class UI:
                                 (record['id'], delta, ids, state['stations_revision']),
                                 enabled=not state['reorder_pending'] and 0 <= index + delta < len(records))
         if not records:
-            self.text('Nie dodano jeszcze żadnej stacji.', (28, 180), 24, MUTED, 744)
+            self.text(self.tr('Nie dodano jeszcze żadnej stacji.'), (28, 180), 24, MUTED, 744)
         if pages > 1:
             self.button((28, 414, 124, 48), 'Wstecz', 'page', -1,
                         enabled=self.page > 0 and not state['reorder_pending'])
@@ -628,7 +653,7 @@ class UI:
             logo = pg.Rect(rect.x + 8, rect.y + 6, 36, 36)
             self.text(station['name'], (rect.x + 58, rect.y + 12), 20, TEXT, rect.width - 160)
             if selected:
-                self.text('GRA' if playing else 'WYBRANA', (rect.right - 98, rect.y + 17), 16,
+                self.text(self.tr('GRA' if playing else 'WYBRANA'), (rect.right - 98, rect.y + 17), 16,
                           ACCENT if playing else MUTED, 90)
         else:
             size = 60 if self.station_layout == 'tiles' else 32
@@ -731,14 +756,15 @@ class UI:
         if self.weather_details:
             self.wrapped_text(city, (24, 219), 16, 240, ACCENT)
             if weather:
-                self.text(f'Odcz. {weather["apparent_temperature"]:.0f}° · Wiatr {weather["wind_speed_10m"]:.0f} km/h',
+                self.text(f'{self.tr("Odcz.")} {weather["apparent_temperature"]:.0f}° · '
+                          f'{self.tr("Wiatr")} {weather["wind_speed_10m"]:.0f} km/h',
                           (24, 263), 16)
                 label = "!  Nieaktualne · " if stale else "Aktualizacja: "
-                self.text(label + stamp.strftime("%d.%m %H:%M"), (24, 284), 16, AMBER if stale else MUTED)
+                self.text(self.tr(label) + stamp.strftime("%d.%m %H:%M"), (24, 284), 16, AMBER if stale else MUTED)
             else:
-                self.text("Pogoda niedostępna", (24, 269), 18)
+                self.text(self.tr("Pogoda niedostępna"), (24, 269), 18)
                 self.weather_icon("Pogoda", (239, 275))
-            self.text("Dane: Open-Meteo.com", (24, 305), 16, MUTED)
+            self.text(self.tr("Dane: Open-Meteo.com"), (24, 305), 16, MUTED)
             self.button(details, "Wróć", "weather")
             return
 
@@ -747,11 +773,11 @@ class UI:
         self.weather_icon(description, (239, 263))
         if weather:
             self.text(f'{weather["temperature_2m"]:.0f}°', (24, 237), 44)
-            self.text(description, (24, 287), 18, MUTED)
+            self.text(self.tr(description), (24, 287), 18, MUTED)
             if stale:
-                self.text("Aktualizacja: " + stamp.strftime("%d.%m %H:%M"), (24, 308), 16, AMBER)
+                self.text(self.tr("Aktualizacja: ") + stamp.strftime("%d.%m %H:%M"), (24, 308), 16, AMBER)
         else:
-            self.text("Pogoda niedostępna", (24, 253), 18, MUTED, 188)
+            self.text(self.tr("Pogoda niedostępna"), (24, 253), 18, MUTED, 188)
         self.button(details, "!  Nieaktualna pogoda" if stale else "Szczegóły pogody", "weather")
         if stale:
             self.pg.draw.rect(self.canvas, AMBER, details, width=2, border_radius=12)
@@ -759,7 +785,9 @@ class UI:
     def dashboard(self, state, now, compact=False):
         pg = self.pg
         self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 80), (24, 80))
-        date = f"{WEEKDAYS[now.weekday()]}, {now.day} {MONTHS[now.month - 1]}"
+        weekdays, months = ((ENGLISH_WEEKDAYS, ENGLISH_MONTHS)
+                            if self.language["language"] == "en" else (WEEKDAYS, MONTHS))
+        date = f"{weekdays[now.weekday()]}, {now.day} {months[now.month - 1]}"
         self.wrapped_text(date, (24, 172), 18, 240)
         self.dashboard_weather(state["weather"])
         pg.draw.line(self.canvas, (43, 57, 62), (276, 80), (276, 376))
@@ -787,6 +815,9 @@ class UI:
         pg = self.pg
         now = now or datetime.now(ZoneInfo(self.cfg["timezone"]))
         state = self.player.snapshot()
+        language = state["touchscreen_language"]
+        if language["revision"] > self.language["revision"]:
+            self.language = language
         document = state["display_settings"]
         if document["revision"] < self.preferences_document["revision"]:
             document = self.preferences_document
@@ -1177,7 +1208,10 @@ class UI:
                         self.saver_active = False
                 else:
                     if action == "more":
+                        self.language_error = ""
                         self.more_open = True
+                    elif action == "touchscreen_language":
+                        self.save_touchscreen_language(value)
                     elif action == "more_cancel":
                         self.more_open = False
                     else:
@@ -1200,6 +1234,21 @@ class UI:
                             self.more_open = False
                         self.player.submit(action, value)
                 break
+
+    def save_touchscreen_language(self, language):
+        self.language_error = ""
+        if language == self.language["language"]:
+            return
+        revision = self.language["revision"]
+        try:
+            if self.player.demo:
+                self.language = dict(language=language, revision=revision + 1)
+            else:
+                self.language = self.player.touchscreen_language_store.save({"language": language}, revision)
+        except PreferencesConflict:
+            self.language_error = "Zmieniono język w panelu. Wybierz ponownie."
+        except (OSError, ValueError):
+            self.language_error = "Nie zapisano języka. Spróbuj ponownie."
 
     def save_clock_preferences(self):
         fields = dict(self.clock_draft)

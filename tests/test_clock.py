@@ -442,7 +442,7 @@ class UITests(unittest.TestCase):
         for playback, title, expected in (("playing", "Utwór", False),
                                           ("paused", "Utwór", False),
                                           ("stopped", "Wybierz Daytone w Spotify", True)):
-            self.player.update(state=playback, title=title)
+            self.player.update(state=playback, title=title, title_key="spotify_select" if expected else None)
             with patch.object(self.ui, "text", wraps=self.ui.text) as text:
                 self.ui.render(day)
                 self.assertEqual(any(call.args[0] == "Wybierz Daytone" for call in text.call_args_list), expected)

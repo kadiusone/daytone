@@ -13,7 +13,7 @@ On the touchscreen, open **Więcej** (More) and look under **Panel WWW** to find
 
 ## Language and access
 
-Choose **PL** or **EN** on the sign-in screen or in the panel header. The preference belongs to the browser, so separate browsers can use different languages. Polish is the default. The choice does not change the touchscreen language or the station names and track metadata.
+Choose **PL** or **EN** on the sign-in screen or in the panel header. The preference belongs to the browser, so separate browsers can use different languages. Polish is the default. To change the touchscreen language, use **Więcej → Język odtwarzacza** (More → Player language) on the Pi, or **Display and night → Player language** in the web panel. Both control the same setting on the Pi. Station names and track metadata keep their original text.
 
 Open **Device → Panel access** to change the password or disable sign-in. Disabling the password lets devices on the LAN use all panel functions, including uploading signed packages. Existing installations keep their access policy across updates. Changing the policy invalidates prior browser sessions.
 

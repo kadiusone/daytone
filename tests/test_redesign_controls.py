@@ -196,7 +196,7 @@ class ControlsTest(unittest.TestCase):
             self.tap("more")
             submit.assert_not_called()
             self.assertTrue(self.ui.more_open)
-            self.assertEqual(self.actions(), {"stop", "more_cancel"})
+            self.assertEqual(self.actions(), {"stop", "more_cancel", "touchscreen_language"})
             rects = [rect for rect, _, _ in self.ui.buttons]
             for index, rect in enumerate(rects):
                 self.assertGreaterEqual(rect.width, 48)
@@ -216,7 +216,7 @@ class ControlsTest(unittest.TestCase):
         with patch.object(self.player, "submit") as submit:
             self.tap("more")
             self.assertTrue(self.ui.more_open)
-            self.assertEqual(self.actions(), {"stop", "more_cancel"})
+            self.assertEqual(self.actions(), {"stop", "more_cancel", "touchscreen_language"})
             self.tap("more_cancel")
             submit.assert_not_called()
         self.assertFalse(self.ui.more_open)
@@ -241,7 +241,7 @@ class ControlsTest(unittest.TestCase):
         self.assertNotIn("stop", self.actions())
         self.assertIn("more_cancel", self.actions())
         with patch.object(self.player, "submit") as submit:
-            self.ui.touch((248, 312))
+            self.ui.touch((552, 418))
             submit.assert_not_called()
 
     def test_more_menu_pending_blocks_stop_but_keeps_cancel(self):
@@ -251,7 +251,7 @@ class ControlsTest(unittest.TestCase):
         self.assertNotIn("stop", self.actions())
         self.assertIn("more_cancel", self.actions())
         with patch.object(self.player, "submit") as submit:
-            self.ui.touch((248, 312))
+            self.ui.touch((552, 418))
             submit.assert_not_called()
 
     def test_more_menu_stop_item_has_visible_label(self):
@@ -260,7 +260,7 @@ class ControlsTest(unittest.TestCase):
         self.tap("more")
         self.render()
         image = Image.frombytes("RGB", (800, 480), self.ui.pg.image.tostring(self.ui.canvas, "RGB"))
-        left_of_square = image.crop((40, 296, 220, 328)).getcolors(1 << 24) or []
+        left_of_square = image.crop((480, 400, 624, 436)).getcolors(1 << 24) or []
         lit = sum(count for count, color in left_of_square if sum(color) > 300)
         self.assertGreater(lit, 50, "menu stop item renders no text label")
 
@@ -280,7 +280,7 @@ class ControlsTest(unittest.TestCase):
         address = "http://192.168.1.64:8080"
         self.player.update(source="radio", state="playing", panel_url=address)
         self.tap("more")
-        self.assertEqual(self.actions(), {"more_cancel"})
+        self.assertEqual(self.actions(), {"more_cancel", "touchscreen_language"})
         with patch.object(self.ui, "text", wraps=self.ui.text) as draw_text:
             self.render()
             self.assertIn(address, [call.args[0] for call in draw_text.call_args_list])
@@ -289,6 +289,21 @@ class ControlsTest(unittest.TestCase):
             self.render()
             self.assertIn("Panel WWW jest niedostępny w sieci lokalnej.",
                           [call.args[0] for call in draw_text.call_args_list])
+
+    def test_touchscreen_language_switches_immediately_and_ignores_older_snapshot(self):
+        self.tap("more")
+        self.render()
+        english = next(rect for rect, action, value in self.ui.buttons
+                       if action == "touchscreen_language" and value == "en")
+        self.ui.touch(english.center)
+        self.assertTrue(self.ui.more_open)
+        with patch.object(self.ui, "text", wraps=self.ui.text) as draw_text:
+            self.render()
+            self.assertIn("Player language", [call.args[0] for call in draw_text.call_args_list])
+        self.assertEqual(self.ui.language, {"language": "en", "revision": 1})
+        self.player.update(touchscreen_language={"language": "pl", "revision": 2})
+        self.render()
+        self.assertEqual(self.ui.language, {"language": "pl", "revision": 2})
 
     def test_more_menu_prevents_saver_while_open(self):
         self.player.update(source="spotify", state="playing")

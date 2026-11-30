@@ -7,6 +7,8 @@ from .core import SAVER_TIMEOUTS, atomic_json, minutes
 
 DISPLAY_FILE = 'display-v2.json'
 SAVER_APPEARANCE_FILE = 'saver-appearance.json'
+TOUCHSCREEN_LANGUAGE_FILE = 'touchscreen-language.json'
+TOUCHSCREEN_LANGUAGES = ('pl', 'en')
 CLOCK_STYLES = ('classic', 'minimal', 'weather', 'retro')
 BLANK_TIMEOUTS = (0, 15, 30, 60, 120)
 STATION_LAYOUTS = ('list', 'tiles', 'dense')
@@ -97,4 +99,18 @@ class SaverAppearance(Preferences):
                 or type(value["revision"]) is not int or value["revision"] < 0
                 or value["style"] not in CLOCK_STYLES or type(value["night_amber"]) is not bool):
             raise ValueError("Nieprawidłowy wygląd zegara")
+        return value
+
+
+class TouchscreenLanguage(Preferences):
+    @staticmethod
+    def default_values(cfg):
+        return dict(revision=0, language="pl")
+
+    @staticmethod
+    def validate_values(value, cfg):
+        if (not isinstance(value, dict) or set(value) != {"revision", "language"}
+                or type(value["revision"]) is not int or value["revision"] < 0
+                or value["language"] not in TOUCHSCREEN_LANGUAGES):
+            raise ValueError("Invalid touchscreen language")
         return value

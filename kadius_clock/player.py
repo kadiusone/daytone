@@ -9,7 +9,8 @@ from typing import NamedTuple
 from pathlib import Path
 
 from .core import atomic_json, http_url, read_json
-from .preferences import DISPLAY_FILE, SAVER_APPEARANCE_FILE, Preferences, SaverAppearance, defaults
+from .preferences import (DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
+                          Preferences, SaverAppearance, TouchscreenLanguage, defaults)
 from .mpd import MPD
 from .net import PANEL_ENDPOINT_FILE, Weather, fetch, read_panel_url
 from .spotify import Spotify, SpotifyError, web_playback_commands
@@ -130,6 +131,8 @@ class Player:
         self.preferences = Preferences(Path(cfg["state_dir"]) / DISPLAY_FILE, cfg,
                                        legacy_path=Path(cfg["state_dir"]) / "display.json")
         self.saver_appearance_store = SaverAppearance(Path(cfg["state_dir"]) / SAVER_APPEARANCE_FILE, cfg)
+        self.touchscreen_language_store = TouchscreenLanguage(Path(cfg["state_dir"]) / TOUCHSCREEN_LANGUAGE_FILE, cfg)
+        self.data["touchscreen_language"] = self.touchscreen_language_store.default_values(cfg)
         self.data["saver_appearance"] = self.saver_appearance_store.default_values(cfg)
         self.data["saver_appearance_error"] = ""
         self.data["display_settings"] = defaults(cfg)
@@ -154,6 +157,10 @@ class Player:
             return result
 
     def refresh_preferences(self):
+        try:
+            self.update(touchscreen_language=self.touchscreen_language_store.read())
+        except (ValueError, OSError):
+            pass  # Keep the last readable language.
         try:
             self.update(saver_appearance=self.saver_appearance_store.read(), saver_appearance_error="")
         except (ValueError, OSError):
@@ -243,7 +250,7 @@ class Player:
 
     def start(self):
         if self.demo:
-            self.update(title="A moment of calm", artist="Daytone / demo interfejsu", artist_key="demo_artist", state="playing",
+            self.update(title="A moment of calm", title_key=None, artist="Daytone / demo interfejsu", artist_key="demo_artist", state="playing",
                         weather={"temperature_2m": 8, "apparent_temperature": 6, "weather_code": 2,
                                  "wind_speed_10m": 11, "fetched_at": time.time()})
             return
@@ -313,10 +320,10 @@ class Player:
                 state = self.snapshot()
                 index = self.station_index(value, state)
                 station = state["stations"][index]
-                self.update(source="radio", station=index, title=station["name"], artist="Radio internetowe", artist_key="internet_radio",
+                self.update(source="radio", station=index, title=station["name"], title_key=None, artist="Radio internetowe", artist_key="internet_radio",
                             state="playing", station_play_error="", station_retry=None)
             elif action == "spotify":
-                self.update(source="spotify", title="A moment of calm", artist="Daytone / demo interfejsu", artist_key="demo_artist")
+                self.update(source="spotify", title="A moment of calm", title_key=None, artist="Daytone / demo interfejsu", artist_key="demo_artist")
             elif action == "toggle":
                 self.update(state="paused" if self.snapshot()["state"] == "playing" else "playing")
             elif action == "seek":
@@ -430,7 +437,7 @@ class Player:
             try:
                 self.source_service("stop")  # Never play radio if Spotify could not be stopped.
                 self.connect_enabled = False
-                self.update(source="radio", station=index, state="stopped", title=station["name"],
+                self.update(source="radio", station=index, state="stopped", title=station["name"], title_key=None,
                             artist="Radio internetowe", artist_key="internet_radio", cover_url=station.get("cover", ""))
                 self.mpd.station(station["url"], state["volume"])
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
@@ -444,7 +451,7 @@ class Player:
             self.source_service("start")
             self.connect_enabled = True
             self.update(source="spotify", state="stopped", title="Wybierz Daytone w Spotify", title_key="spotify_select",
-                        artist="Spotify Connect • Premium", cover_url="", station_play_error="", station_retry=None, poll_error="",
+                        artist="Spotify Connect • Premium", artist_key=None, cover_url="", station_play_error="", station_retry=None, poll_error="",
                         **EMPTY_SPOTIFY_SAMPLE)
             self.next_api = 0
         elif action == "stop":
@@ -516,8 +523,8 @@ class Player:
             self.update(poll_error="Nie można odtworzyć radia." if status.get("error") else "")
             station = state["stations"][state["station"]]
             self.update(state="playing" if status.get("state") == "play" else "stopped",
-                        title=song.get("title") or station["name"],
-                        artist=song.get("artist") or song.get("name") or station["name"],
+                        title=song.get("title") or station["name"], title_key=None,
+                        artist=song.get("artist") or song.get("name") or station["name"], artist_key=None,
                         volume=int(status.get("volume", state["volume"])))
             return
         if not self.connect_enabled:
@@ -532,7 +539,7 @@ class Player:
             sample = state["playback_progress"]
             fields = dict(state=event_state, title=event.get("title") or "Wybierz Daytone w Spotify",
                           title_key=None if event.get("title") else "spotify_select",
-                          artist=event.get("artist") or "Spotify Connect • Premium",
+                          artist=event.get("artist") or "Spotify Connect • Premium", artist_key=None,
                           cover_url=event.get("cover", ""), volume=event.get("volume", state["volume"]))
             event_item = media_id(event.get("track_id"))
             if (event_state in ("stopped", "unavailable", "session_disconnected")
@@ -572,8 +579,9 @@ class Player:
         names = [a["name"] for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
         show = item.get("show")
         fields = dict(state="playing" if playback.get("is_playing") is True else "paused",
-                      title=item.get("name") or "Spotify",
+                      title=item.get("name") or "Spotify", title_key=None,
                       artist=", ".join(names) or (show.get("name") if isinstance(show, dict) else None) or "Spotify",
+                      artist_key=None,
                       cover_url=image.get("url", "") if isinstance(image, dict) else "")
         volume = device.get("volume_percent")
         if type(volume) is int and 0 <= volume <= 100:

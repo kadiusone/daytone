@@ -137,6 +137,28 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cookie['samesite'], 'Strict')
         self.headers.update(Cookie='daytone-session=' + cookie.value, **{'X-CSRF-Token': data['csrf']})
 
+    async def test_touchscreen_language_is_shared_and_revisioned(self):
+        from kadius_clock.player import Player
+
+        path = "/api/touchscreen-language"
+        response = await self.client.get(path, headers=self.headers)
+        self.assertEqual(response.status, 401)
+        await self.login()
+        player = Player(self.cfg)
+        self.assertEqual(player.snapshot()["touchscreen_language"], {"language": "pl", "revision": 0})
+        response = await self.client.put(path, json={"language": "en", "revision": 0}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        player.refresh_preferences()
+        self.assertEqual(player.snapshot()["touchscreen_language"], {"language": "en", "revision": 1})
+
+        player.touchscreen_language_store.save({"language": "pl"}, 1)
+        response = await self.client.put(path, json={"language": "en", "revision": 1}, headers=self.headers)
+        self.assertEqual(response.status, 409)
+        response = await self.client.get(path, headers=self.headers)
+        self.assertEqual(await response.json(), {"language": "pl", "revision": 2})
+        response = await self.client.put(path, json={"language": "de", "revision": 2}, headers=self.headers)
+        self.assertEqual(response.status, 400)
+
     async def test_clock_appearance_is_shared_and_preserves_legacy_display_settings(self):
         from kadius_clock.preferences import SAVER_APPEARANCE_FILE, SaverAppearance
 
