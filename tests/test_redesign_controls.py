@@ -241,7 +241,7 @@ class ControlsTest(unittest.TestCase):
         self.assertNotIn("stop", self.actions())
         self.assertIn("more_cancel", self.actions())
         with patch.object(self.player, "submit") as submit:
-            self.ui.touch((248, 156))
+            self.ui.touch((248, 312))
             submit.assert_not_called()
 
     def test_more_menu_pending_blocks_stop_but_keeps_cancel(self):
@@ -251,7 +251,7 @@ class ControlsTest(unittest.TestCase):
         self.assertNotIn("stop", self.actions())
         self.assertIn("more_cancel", self.actions())
         with patch.object(self.player, "submit") as submit:
-            self.ui.touch((248, 156))
+            self.ui.touch((248, 312))
             submit.assert_not_called()
 
     def test_more_menu_stop_item_has_visible_label(self):
@@ -260,7 +260,7 @@ class ControlsTest(unittest.TestCase):
         self.tap("more")
         self.render()
         image = Image.frombytes("RGB", (800, 480), self.ui.pg.image.tostring(self.ui.canvas, "RGB"))
-        left_of_square = image.crop((40, 140, 220, 172)).getcolors(1 << 24) or []
+        left_of_square = image.crop((40, 296, 220, 328)).getcolors(1 << 24) or []
         lit = sum(count for count, color in left_of_square if sum(color) > 300)
         self.assertGreater(lit, 50, "menu stop item renders no text label")
 
@@ -275,6 +275,20 @@ class ControlsTest(unittest.TestCase):
         panel = image.crop((296, 322, 776, 376))
         self.assertNotIn(ERROR, header.getdata())
         self.assertGreater(sum(pixel == ERROR for pixel in panel.getdata()), 50)
+
+    def test_radio_more_menu_shows_the_panel_address_without_spotify_controls(self):
+        address = "http://192.168.1.64:8080"
+        self.player.update(source="radio", state="playing", panel_url=address)
+        self.tap("more")
+        self.assertEqual(self.actions(), {"more_cancel"})
+        with patch.object(self.ui, "text", wraps=self.ui.text) as draw_text:
+            self.render()
+            self.assertIn(address, [call.args[0] for call in draw_text.call_args_list])
+            self.player.update(panel_url=None)
+            draw_text.reset_mock()
+            self.render()
+            self.assertIn("Panel WWW jest niedostępny w sieci lokalnej.",
+                          [call.args[0] for call in draw_text.call_args_list])
 
     def test_more_menu_prevents_saver_while_open(self):
         self.player.update(source="spotify", state="playing")

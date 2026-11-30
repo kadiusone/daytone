@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -9,8 +10,9 @@ from unittest.mock import patch
 from aiohttp.test_utils import TestClient, TestServer
 from aiohttp import web
 from kadius_clock.core import atomic_json, load_config
+from kadius_clock.net import PANEL_ENDPOINT_FILE, read_panel_url
 from kadius_clock.preferences import DISPLAY_FILE, Preferences, PreferencesConflict
-from kadius_clock.web import create_app, password_record, verify_password
+from kadius_clock.web import create_app, password_record, publish_panel_endpoint, verify_password
 from kadius_clock.web_access import AccessStore
 
 BASE = Path(__file__).resolve().parents[1]
@@ -30,6 +32,26 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.close()
         self.temp.cleanup()
+
+    async def test_touchscreen_panel_endpoint_lifecycle(self):
+        path = Path(self.temp.name) / PANEL_ENDPOINT_FILE
+        endpoint = dict(host='192.168.1.64', port=8088, secure=True, pid=os.getpid())
+        service = publish_panel_endpoint(None, path, endpoint)
+        await service.__anext__()
+        try:
+            with patch('kadius_clock.net.socket.create_connection') as connect:
+                self.assertEqual(read_panel_url(path), 'https://192.168.1.64:8088')
+                connect.assert_called_once_with(('192.168.1.64', 8088), timeout=0.3,
+                                                source_address=('192.168.1.64', 0))
+                connect.side_effect = OSError('address no longer assigned')
+                self.assertIsNone(read_panel_url(path))
+        finally:
+            await service.aclose()
+        self.assertIsNone(read_panel_url(path))
+        atomic_json(path, dict(endpoint, host='127.0.0.1'))
+        with patch('kadius_clock.net.socket.create_connection') as connect:
+            self.assertIsNone(read_panel_url(path))
+            connect.assert_not_called()
 
     async def login(self):
         response = await self.client.post('/api/login', json={'password': PASSWORD}, headers=self.headers)

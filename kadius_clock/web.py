@@ -5,6 +5,8 @@ import getpass
 import hmac
 import ipaddress
 import json
+import logging
+import os
 import secrets
 import ssl
 import subprocess
@@ -13,13 +15,14 @@ from pathlib import Path
 
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
+from .net import PANEL_ENDPOINT_FILE, lan_panel_authority
 from .preferences import SAVER_APPEARANCE_FILE, SaverAppearance, DISPLAY_FILE, Preferences, PreferencesConflict
 from .radio_catalog import CatalogUnavailable, MAX_OFFSET, PAGE_SIZE, search_stations
 from .stations import StationStore, StationConflict
 from . import ota_client
 from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.8.0'
+VERSION = '1.8.1'
 COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 
@@ -311,6 +314,23 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     return app
 
 
+async def publish_panel_endpoint(_app, path, endpoint):
+    published = False
+    try:
+        atomic_json(path, endpoint)
+        published = True
+    except OSError:
+        logging.getLogger(__name__).warning('Could not publish the LAN panel address', exc_info=True)
+    try:
+        yield
+    finally:
+        if published and read_json(path) == endpoint:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logging.getLogger(__name__).warning('Could not remove the LAN panel address', exc_info=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', default='/etc/kadius/clock.json')
@@ -357,8 +377,15 @@ def main():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.key)
-    web.run_app(create_app(cfg, args.hosts, secure=context is not None), host=args.bind, port=args.port,
-                ssl_context=context, access_log=None, keepalive_timeout=15, shutdown_timeout=10)
+    secure = context is not None
+    app = create_app(cfg, args.hosts, secure=secure)
+    authority = lan_panel_authority(args.bind, args.port)
+    if authority and authority.lower() in {host.lower() for host in args.hosts}:
+        endpoint_path = Path(cfg['state_dir']) / PANEL_ENDPOINT_FILE
+        endpoint = dict(host=args.bind, port=args.port, secure=secure, pid=os.getpid())
+        app.cleanup_ctx.append(lambda app: publish_panel_endpoint(app, endpoint_path, endpoint))
+    web.run_app(app, host=args.bind, port=args.port, ssl_context=context,
+                access_log=None, keepalive_timeout=15, shutdown_timeout=10)
 
 
 if __name__ == '__main__':

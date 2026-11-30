@@ -9,6 +9,8 @@ sudo systemctl is-active kadius-web
 
 The installer uses the Pi's LAN IPv4 address, prints the URL, and asks for an initial password (12–128 characters) if the device has no access settings. Connect from the same network. Open the address printed by the installer, generally `http://<pi-address>:8080`. Keep the service off the public internet and use a trusted LAN for HTTP.
 
+On the touchscreen, open **Więcej** (More) and look under **Panel WWW** to find the current LAN URL and port.
+
 ## Language and access
 
 Choose **PL** or **EN** on the sign-in screen or in the panel header. The preference belongs to the browser, so separate browsers can use different languages. Polish is the default. The choice does not change the touchscreen language or the station names and track metadata.

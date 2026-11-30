@@ -11,7 +11,7 @@ from pathlib import Path
 from .core import atomic_json, http_url, read_json
 from .preferences import DISPLAY_FILE, SAVER_APPEARANCE_FILE, Preferences, SaverAppearance, defaults
 from .mpd import MPD
-from .net import Weather, fetch
+from .net import PANEL_ENDPOINT_FILE, Weather, fetch, read_panel_url
 from .spotify import Spotify, SpotifyError, web_playback_commands
 from .stations import StationStore, StationConflict, seed_stations
 
@@ -123,7 +123,7 @@ class Player:
                      "api": self.spotify.configured or demo, "busy": False, "audio_pending": False,
                      "quiet_audio_pending": False, "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
                      "favorite_pending": False, "favorite_error": "",
-                     "wifi": {"state": "unknown", "signal": None}}
+                     "wifi": {"state": "unknown", "signal": None}, "panel_url": None}
         self.data.update(EMPTY_SPOTIFY_SAMPLE)
         if demo:
             self.data["spotify_commands"] = SPOTIFY_COMMANDS
@@ -259,12 +259,13 @@ class Player:
 
     def wifi_resources(self):
         from .wifi import read_wifi
+        panel_path = Path(self.cfg["state_dir"]) / PANEL_ENDPOINT_FILE
         while not self.stopping.is_set():
             try:
                 status = read_wifi()
             except Exception:
                 status = {'state': 'unknown', 'signal': None}
-            self.update(wifi=status)
+            self.update(wifi=status, panel_url=read_panel_url(panel_path))
             self.stopping.wait(5)
 
     def submit(self, action, value=None):

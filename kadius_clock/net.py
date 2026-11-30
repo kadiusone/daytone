@@ -1,10 +1,45 @@
 """Bounded network reads and a last-good weather cache."""
+import ipaddress
 import json
+import os
+import socket
 import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .core import atomic_json, read_json
+
+
+PANEL_ENDPOINT_FILE = 'panel-endpoint.json'
+
+
+def lan_panel_authority(address, port):
+    if not isinstance(address, str) or type(port) is not int or not 1 <= port <= 65535:
+        return None
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
+        return None
+    return f'[{ip}]:{port}' if ip.version == 6 else f'{ip}:{port}'
+
+
+def read_panel_url(path):
+    endpoint = read_json(path)
+    if not isinstance(endpoint, dict):
+        return None
+    host, port = endpoint.get('host'), endpoint.get('port')
+    pid, secure = endpoint.get('pid'), endpoint.get('secure')
+    authority = lan_panel_authority(host, port)
+    if not authority or type(pid) is not int or pid <= 0 or type(secure) is not bool:
+        return None
+    try:
+        os.kill(pid, 0)
+        with socket.create_connection((host, port), timeout=0.3, source_address=(host, 0)):
+            return f"{'https' if secure else 'http'}://{authority}"
+    except (OSError, OverflowError):
+        return None
 
 
 def fetch(url, *, method="GET", data=None, headers=None, limit=1024 * 1024):

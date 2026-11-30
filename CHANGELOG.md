@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.1 — 2026-11-30
+
+- Find the web panel's current LAN address and port under **More → Web panel** on the touchscreen, in both Radio and Spotify modes.
+- Show when the web panel is unavailable on the local network.
+
 ## 1.8.0
 
 - Added a Polish and English language switch to the LAN web panel, including the sign-in screen, settings, device status, and update messages. The choice is saved per browser.

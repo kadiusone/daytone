@@ -358,9 +358,17 @@ class UI:
         self.station_logos.request(())
         self.canvas.fill(BG)
         self.text("Więcej opcji", (28, 28), 28)
-        enabled = not state["busy"] and not state.get("audio_pending")
-        self.button((28, 120, 440, 72), "Zatrzymaj Spotify", "stop", enabled=enabled)
-        self.button((28, 204, 440, 72), "Anuluj", "more_cancel")
+        self.pg.draw.rect(self.canvas, PANEL, (28, 92, 744, 156), border_radius=16)
+        self.text("Panel WWW", (52, 110), 20)
+        if state["panel_url"]:
+            self.text(state["panel_url"], (52, 146), 32, ACCENT, 696)
+            self.text("Otwórz ten adres na urządzeniu w tej samej sieci.", (52, 200), 18, MUTED, 696)
+        else:
+            self.text("Panel WWW jest niedostępny w sieci lokalnej.", (52, 146), 22, MUTED, 696)
+        if state["source"] == "spotify":
+            enabled = not state["busy"] and not state.get("audio_pending")
+            self.button((28, 280, 440, 64), "Zatrzymaj Spotify", "stop", enabled=enabled)
+        self.button((28, 386, 174, 64), "Wróć", "more_cancel")
 
     def _draw_header_icons(self):
         pg = self.pg
@@ -931,8 +939,7 @@ class UI:
         self.button((136, 388, 80, 72), "PAUZA" if state["state"] == "playing" and state["source"] == "spotify"
                     else "STOP" if state["state"] == "playing" else "GRAJ", "toggle", selected=True, enabled="toggle" in available)
         self.button((248, 388, 80, 72), ">|", "next", enabled="next" in available)
-        if state["source"] == "spotify":
-            self.button((344, 400, 88, 48), "Więcej", "more")
+        self.button((344, 400, 88, 48), "Więcej", "more")
         self.button((448, 392, 56, 56), "−", "volume", -5, enabled="volume" in available)
         volume = self.fonts[20].render(f'{state["volume"]}%', True, TEXT)
         self.canvas.blit(volume, volume.get_rect(center=(612, 420)))

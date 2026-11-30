@@ -433,7 +433,8 @@ class UITests(unittest.TestCase):
         self.ui.touch((388, 424))  # Więcej
         self.ui.render(day)
         self.assertEqual(self.ui.more_open, True)
-        self.ui.touch((248, 156))  # Zatrzymaj Spotify
+        stop = next(rect for rect, action, _ in self.ui.buttons if action == "stop")
+        self.ui.touch(stop.center)
         self.assertEqual(self.player.snapshot()["state"], "stopped")
 
     def test_spotify_guidance_only_without_session_and_weather_warning(self):
