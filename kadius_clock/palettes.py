@@ -1,0 +1,49 @@
+"""Color roles for Daytone's interactive touchscreen views."""
+from dataclasses import dataclass
+
+RGB = tuple[int, int, int]
+DEFAULT_THEME = 'dark'
+
+
+@dataclass(frozen=True)
+class Palette:
+    background: RGB
+    surface: RGB
+    text: RGB
+    muted: RGB
+    accent: RGB
+    on_accent: RGB
+    warning: RGB
+    error: RGB
+    inactive: RGB
+    outline: RGB
+    divider: RGB
+    cover_rings: RGB
+
+
+PALETTES = {
+    'dark': Palette(
+        background=(13, 21, 27), surface=(28, 40, 46),
+        text=(242, 244, 237), muted=(168, 187, 191),
+        accent=(169, 224, 194), on_accent=(21, 42, 36),
+        warning=(237, 185, 115), error=(242, 139, 130),
+        inactive=(104, 124, 129), outline=(60, 77, 80),
+        divider=(43, 57, 62), cover_rings=(48, 74, 65),
+    ),
+    'amber': Palette(
+        background=(24, 17, 12), surface=(43, 31, 22),
+        text=(255, 242, 222), muted=(210, 183, 151),
+        accent=(250, 184, 96), on_accent=(43, 27, 15),
+        warning=(255, 219, 146), error=(255, 157, 145),
+        inactive=(157, 134, 111), outline=(102, 75, 53),
+        divider=(69, 50, 37), cover_rings=(108, 72, 39),
+    ),
+    'light': Palette(
+        background=(247, 246, 239), surface=(231, 236, 229),
+        text=(25, 37, 33), muted=(69, 88, 80),
+        accent=(28, 101, 80), on_accent=(255, 255, 247),
+        warning=(124, 70, 19), error=(162, 51, 49),
+        inactive=(76, 96, 87), outline=(130, 151, 139),
+        divider=(180, 193, 184), cover_rings=(155, 176, 163),
+    ),
+}

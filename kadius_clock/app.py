@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
+from .palettes import DEFAULT_THEME, PALETTES
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
 from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
 from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
@@ -21,14 +22,15 @@ from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
 
-BG = (13, 21, 27)
-PANEL = (28, 40, 46)
-TEXT = (242, 244, 237)
-MUTED = (168, 187, 191)
-ACCENT = (169, 224, 194)
-ON_ACCENT = (21, 42, 36)
-AMBER = (237, 185, 115)
-ERROR = (242, 139, 130)
+DARK = PALETTES[DEFAULT_THEME]
+BG = DARK.background
+PANEL = DARK.surface
+TEXT = DARK.text
+MUTED = DARK.muted
+ACCENT = DARK.accent
+ON_ACCENT = DARK.on_accent
+AMBER = DARK.warning
+ERROR = DARK.error
 DASHBOARD_COVER = (296, 152, 200, 200)
 FULL_PLAYER_COVER = (24, 52, 328, 328)
 STATION_LIST_AREA = (28, 140, 744, 256)
@@ -165,9 +167,9 @@ class UI:
         pg = self.pg
         rect = pg.Rect(rect)
         pg.draw.rect(self.canvas, ACCENT if selected and enabled else PANEL, rect, border_radius=12)
-        color = (104, 124, 129) if not enabled else ON_ACCENT if selected else TEXT
+        color = DARK.inactive if not enabled else ON_ACCENT if selected else TEXT
         if not enabled:
-            pg.draw.rect(self.canvas, (60, 77, 80), rect, width=1, border_radius=12)
+            pg.draw.rect(self.canvas, DARK.outline, rect, width=1, border_radius=12)
         if action in ('stations', 'reorder_mode') and label == "Wróć":
             x, y = rect.center
             pg.draw.line(self.canvas, ACCENT, (x - 12, y), (x + 12, y), 3)
@@ -238,7 +240,7 @@ class UI:
             self.canvas.blit(image, image.get_rect(center=rect.center))
             return
         for radius in (rect.width // 3, rect.width // 4, rect.width // 7):
-            pg.draw.circle(self.canvas, (48, 74, 65), rect.center, radius, 2)
+            pg.draw.circle(self.canvas, DARK.cover_rings, rect.center, radius, 2)
         pg.draw.circle(self.canvas, ACCENT, rect.center, 7)
 
     def scaled_cover(self, size):
@@ -702,7 +704,7 @@ class UI:
         color = ACCENT if connected and (signal is None or signal >= 34) else AMBER
         x, y = center
         for index, radius in enumerate((8, 14, 20)):
-            self.pg.draw.arc(self.canvas, color if connected and index < level else (60, 77, 80),
+            self.pg.draw.arc(self.canvas, color if connected and index < level else DARK.outline,
                              (x - radius, y + 8 - radius, radius * 2, radius * 2),
                              math.pi / 4, math.pi * 3 / 4, 3)
         self.pg.draw.circle(self.canvas, color if connected else MUTED, (x, y + 8), 3)
@@ -790,7 +792,7 @@ class UI:
         date = f"{weekdays[now.weekday()]}, {now.day} {months[now.month - 1]}"
         self.wrapped_text(date, (24, 172), 18, 240)
         self.dashboard_weather(state["weather"])
-        pg.draw.line(self.canvas, (43, 57, 62), (276, 80), (276, 376))
+        pg.draw.line(self.canvas, DARK.divider, (276, 80), (276, 376))
         self.button((296, 80, 234, 48), "RADIO", "stations", selected=state["source"] == "radio")
         self.button((542, 80, 234, 48), "SPOTIFY", "spotify", selected=state["source"] == "spotify")
         cover = pg.Rect((296, 144, 168, 168) if compact else DASHBOARD_COVER)
@@ -937,7 +939,7 @@ class UI:
             mode = "Auto" if self.night_override is None else "Wł." if self.night_override else "Wył."
             self.button((648, 10, 124, 48), mode, "night")
             self._draw_header_icons()
-            pg.draw.line(self.canvas, (43, 57, 62), (28, 68), (772, 68))
+            pg.draw.line(self.canvas, DARK.divider, (28, 68), (772, 68))
             if self.station_list:
                 self.stations(state)
             else:

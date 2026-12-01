@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 from .core import SAVER_TIMEOUTS, atomic_json, minutes
+from .palettes import DEFAULT_THEME, PALETTES
 
 DISPLAY_FILE = 'display-v2.json'
 SAVER_APPEARANCE_FILE = 'saver-appearance.json'
 TOUCHSCREEN_LANGUAGE_FILE = 'touchscreen-language.json'
+COLOR_THEME_FILE = 'color-theme.json'
 TOUCHSCREEN_LANGUAGES = ('pl', 'en')
 CLOCK_STYLES = ('classic', 'minimal', 'weather', 'retro')
 BLANK_TIMEOUTS = (0, 15, 30, 60, 120)
@@ -58,13 +60,16 @@ class Preferences:
         self.path, self.cfg = Path(path), cfg
         self.legacy_path = Path(legacy_path) if legacy_path else None
 
+    def read_values(self, value):
+        return self.validate_values(value, self.cfg)
+
     def read(self):
         try:
             with self.path.open(encoding='utf-8') as stream:
                 raw = stream.read(4097)
             if len(raw) > 4096:
                 raise ValueError('Plik ustawień jest zbyt duży')
-            return self.validate_values(json.loads(raw), self.cfg)
+            return self.read_values(json.loads(raw))
         except FileNotFoundError:
             if self.legacy_path and self.legacy_path != self.path:
                 return Preferences(self.legacy_path, self.cfg).read()
@@ -114,3 +119,24 @@ class TouchscreenLanguage(Preferences):
                 or value["language"] not in TOUCHSCREEN_LANGUAGES):
             raise ValueError("Invalid touchscreen language")
         return value
+
+
+class ColorTheme(Preferences):
+    @staticmethod
+    def default_values(cfg):
+        return dict(revision=0, theme=DEFAULT_THEME)
+
+    @staticmethod
+    def validate_values(value, cfg):
+        if (not isinstance(value, dict) or set(value) != {'revision', 'theme'}
+                or type(value['revision']) is not int or value['revision'] < 0
+                or not isinstance(value['theme'], str) or value['theme'] not in PALETTES):
+            raise ValueError('Invalid touchscreen color theme')
+        return value
+
+    def read_values(self, value):
+        if isinstance(value, dict):
+            theme = value.get('theme')
+            if not isinstance(theme, str) or theme not in PALETTES:
+                value = dict(value, theme=DEFAULT_THEME)
+        return super().read_values(value)

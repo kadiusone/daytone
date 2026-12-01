@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 from PIL import Image
 from kadius_clock.core import Backlight, atomic_json, load_config
+from kadius_clock.palettes import PALETTES
 from kadius_clock.player import Player
-from kadius_clock.preferences import DISPLAY_FILE, Preferences, PreferencesConflict, defaults
+from kadius_clock.preferences import COLOR_THEME_FILE, DISPLAY_FILE, ColorTheme, Preferences, PreferencesConflict, defaults
 
 ROOT = Path(__file__).resolve().parents[1]
 DAY = datetime(2026, 11, 23, 12)
@@ -48,6 +49,39 @@ class SaverPreferencesTests(unittest.TestCase):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     store.save({field: value}, 1)
                 self.assertEqual(store.read(), good)
+
+
+class ColorThemeTests(unittest.TestCase):
+    def test_round_trip_and_fallback_keep_existing_display_preferences(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            display = Preferences(Path(directory) / DISPLAY_FILE, cfg)
+            display.save({'day_percent': 63}, 0)
+            display_bytes = display.path.read_bytes()
+            path = Path(directory) / COLOR_THEME_FILE
+            store = ColorTheme(path, cfg)
+            self.assertEqual(store.read(), {'revision': 0, 'theme': 'dark'})
+            self.assertFalse(path.exists())
+            self.assertEqual(set(PALETTES), {'dark', 'amber', 'light'})
+            for revision, theme in enumerate(PALETTES):
+                with self.subTest(theme=theme):
+                    stored = {'revision': revision + 1, 'theme': theme}
+                    self.assertEqual(store.save({'theme': theme}, revision), stored)
+                    self.assertEqual(ColorTheme(path, cfg).read(), stored)
+
+            for fields in ({}, {'theme': 'future-theme'}, {'theme': []}):
+                with self.subTest(fields=fields):
+                    atomic_json(path, dict(revision=7, **fields))
+                    original = path.read_bytes()
+                    self.assertEqual(store.read(), {'revision': 7, 'theme': 'dark'})
+                    self.assertEqual(path.read_bytes(), original)
+                    invalid = fields.get('theme', None)
+                    with self.assertRaises(ValueError):
+                        store.save({'theme': invalid}, 7)
+                    self.assertEqual(path.read_bytes(), original)
+
+            self.assertEqual(store.save({'theme': 'amber'}, 7), {'revision': 8, 'theme': 'amber'})
+            self.assertEqual(display.path.read_bytes(), display_bytes)
 
 
 class ScreensaverTests(unittest.TestCase):

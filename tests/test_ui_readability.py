@@ -3,8 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kadius_clock.app import ACCENT, BG, MUTED, ON_ACCENT, PANEL, TEXT, UI
+from kadius_clock.app import UI
 from kadius_clock.core import load_config
+from kadius_clock.palettes import PALETTES
 from kadius_clock.player import Player
 
 
@@ -16,11 +17,15 @@ def luminance(rgb):
 
 class ReadabilityTests(unittest.TestCase):
     def test_day_text_contrast(self):
-        for foreground, background in ((TEXT, BG), (TEXT, PANEL), (MUTED, BG),
-                                       (MUTED, PANEL), (ON_ACCENT, ACCENT)):
-            with self.subTest(foreground=foreground, background=background):
-                low, high = sorted((luminance(foreground), luminance(background)))
-                self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
+        for theme, palette in PALETTES.items():
+            pairs = [(foreground, background)
+                     for foreground in ('text', 'muted', 'accent', 'warning', 'error')
+                     for background in ('background', 'surface')]
+            pairs.append(('on_accent', 'accent'))
+            for foreground, background in pairs:
+                with self.subTest(theme=theme, foreground=foreground, background=background):
+                    low, high = sorted(luminance(getattr(palette, role)) for role in (foreground, background))
+                    self.assertGreaterEqual((high + 0.05) / (low + 0.05), 4.5)
 
     def test_clock_cells_do_not_shift_with_digits_or_fallback_font(self):
         os.environ['SDL_VIDEODRIVER'] = 'dummy'
