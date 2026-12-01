@@ -159,6 +159,27 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.put(path, json={"language": "de", "revision": 2}, headers=self.headers)
         self.assertEqual(response.status, 400)
 
+    async def test_color_theme_is_shared_and_survives_restart(self):
+        from kadius_clock.player import Player
+
+        path = '/api/color-theme'
+        await self.login()
+        player = Player(self.cfg)
+        self.addCleanup(player.close)
+        response = await self.client.get(path, headers=self.headers)
+        self.assertEqual(await response.json(), {'theme': 'dark', 'revision': 0})
+        response = await self.client.put(path, json={'theme': 'blue', 'revision': 0}, headers=self.headers)
+        self.assertEqual(response.status, 200, await response.text())
+        player.refresh_preferences()
+        saved = {'theme': 'blue', 'revision': 1}
+        self.assertEqual(player.snapshot()['color_theme'], saved)
+        for theme, revision, status in (('future', 1, 400), ('light', 0, 409)):
+            response = await self.client.put(path, json={'theme': theme, 'revision': revision}, headers=self.headers)
+            self.assertEqual(response.status, status)
+        restarted = Player(self.cfg)
+        self.addCleanup(restarted.close)
+        self.assertEqual(restarted.snapshot()['color_theme'], saved)
+
     async def test_clock_appearance_is_shared_and_preserves_legacy_display_settings(self):
         from kadius_clock.preferences import SAVER_APPEARANCE_FILE, SaverAppearance
 

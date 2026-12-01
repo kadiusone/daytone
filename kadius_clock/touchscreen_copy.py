@@ -1,6 +1,14 @@
 """English copy for the Pygame interface. Playback metadata stays outside this table."""
 
 ENGLISH = {
+    "Motyw kolorystyczny": "Color theme",
+    "Ciemny": "Dark",
+    "Bursztynowy": "Amber",
+    "Niebieski": "Blue",
+    "Jasny": "Light",
+    "Nie odczytano motywu.": "Could not read the theme.",
+    "Motyw zmieniono w panelu. Otwórz ponownie.": "Theme changed in the web panel. Reopen this screen.",
+    "Nie zapisano motywu. Spróbuj ponownie.": "Could not save the theme. Try again.",
     "Anuluj": "Cancel",
     "Brak stacji radiowych": "No radio stations",
     "Brak ulubionych stacji.": "No favorite stations.",

@@ -15,6 +15,20 @@
     <button type="submit" class="primary" data-en="Save player language" disabled>Zapisz język odtwarzacza</button>
   </div>
 </form>
+<form id="color-theme-form" class="settings-card" aria-labelledby="color-theme-heading">
+  <h2 id="color-theme-heading" data-en="Color theme">Motyw kolorystyczny</h2>
+  <label for="color-theme" data-en="Theme on the Raspberry Pi touchscreen">Motyw ekranu dotykowego Raspberry Pi</label>
+  <select id="color-theme" name="theme" disabled>
+    <option value="dark" data-en="Dark">Ciemny</option>
+    <option value="amber" data-en="Amber">Bursztynowy</option>
+    <option value="blue" data-en="Blue">Niebieski</option>
+    <option value="light" data-en="Light">Jasny</option>
+  </select>
+  <p id="color-theme-error" class="error" role="alert"></p>
+  <div class="form-actions">
+    <button type="submit" class="primary" data-en="Save color theme" disabled>Zapisz motyw</button>
+  </div>
+</form>
 <form id="settings-form" class="settings-card" aria-labelledby="display-settings-heading">
   <h2 id="display-settings-heading" data-en="Touchscreen settings">Ustawienia ekranu</h2>
   <div class="display-settings-section">

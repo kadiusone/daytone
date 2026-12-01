@@ -16,14 +16,14 @@ from pathlib import Path
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
 from .net import PANEL_ENDPOINT_FILE, lan_panel_authority
-from .preferences import (DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
-                          Preferences, PreferencesConflict, SaverAppearance, TouchscreenLanguage)
+from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
+                          ColorTheme, Preferences, PreferencesConflict, SaverAppearance, TouchscreenLanguage)
 from .radio_catalog import CatalogUnavailable, MAX_OFFSET, PAGE_SIZE, search_stations
 from .stations import StationStore, StationConflict
 from . import ota_client
 from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.8.3'
+VERSION = '1.8.4'
 COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 
@@ -252,6 +252,15 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         revision = data.pop('revision')
         return web.json_response(await asyncio.to_thread(store.save, data, revision))
 
+    async def color_theme(request):
+        store = ColorTheme(state_dir / COLOR_THEME_FILE, cfg)
+        if request.method == 'GET':
+            return web.json_response(await asyncio.to_thread(store.read))
+        data = await body(request)
+        if set(data) != {'revision', 'theme'}:
+            raise ValueError('fields')
+        return web.json_response(await asyncio.to_thread(store.save, {'theme': data['theme']}, data['revision']))
+
     async def touchscreen_language(request):
         store = TouchscreenLanguage(state_dir / TOUCHSCREEN_LANGUAGE_FILE, cfg)
         if request.method == 'GET':
@@ -318,6 +327,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     web.put('/api/stations/order', station_order),
                     web.patch('/api/stations/{id}', station_change), web.delete('/api/stations/{id}', station_change),
                     web.get('/api/saver-appearance', saver_appearance), web.put('/api/saver-appearance', saver_appearance),
+                    web.get('/api/color-theme', color_theme), web.put('/api/color-theme', color_theme),
                     web.get('/api/touchscreen-language', touchscreen_language),
                     web.put('/api/touchscreen-language', touchscreen_language),
                     web.get('/api/settings', settings), web.put('/api/settings', settings), web.get('/api/status', status),

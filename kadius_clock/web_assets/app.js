@@ -46,6 +46,7 @@ const englishCopy={
  "Wczytano zapisane ustawienia ekranu.": "Saved touchscreen settings loaded.",
  "Wygląd zegara zapisany.": "Clock appearance saved.",
  "Język odtwarzacza zapisany.": "Player language saved.",
+ "Motyw kolorystyczny zapisany.": "Color theme saved.",
  "Brak": "None",
  "Instalacja sprzed OTA": "Installation before OTA",
  "Aktualizator gotowy.": "Updater ready.",
@@ -169,7 +170,7 @@ function initLanguage(){
 let csrf='', stations={revision:0,stations:[]}, preferences={}, editing=null, deleting=null, formRevision=0, timer;
 let ota={available:false,busy:false}, otaSending=false;
 let access={}, panelPasswordRequired=true, stationSaving=false;
-let saverAppearance, touchscreenLanguage;
+let saverAppearance;
 async function api(path,method='GET',body,retry=true,signal){
  const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(csrf)headers['X-CSRF-Token']=csrf;
  const response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',signal});
@@ -180,7 +181,7 @@ function notice(message){writeCopy($('#notice'),message);$('#notice').hidden=fal
 function showLogin(){csrf='';$('#login').hidden=false;$('#panel').hidden=true;for(const d of document.querySelectorAll('dialog[open]'))d.close();}
 async function openPanel(){
  $('#login').hidden=true;$('#panel').hidden=false;
- try{await Promise.all([loadStations(),loadSettings(),loadSaverAppearance(),loadTouchscreenLanguage(),loadStatus(),loadOta(),loadAccess()]);}catch(error){notice(failureCopy(error));}
+ try{await Promise.all([loadStations(),loadSettings(),loadSaverAppearance(),loadTouchscreenLanguage(),loadColorTheme(),loadStatus(),loadOta(),loadAccess()]);}catch(error){notice(failureCopy(error));}
 }
 async function loadStations(){stations=await api('/api/stations');renderStations();}
 function renderStations(){
@@ -354,37 +355,38 @@ settingsForm.onsubmit=async event=>{
  }catch(error){writeCopy($('#settings-error'),failureCopy(error));}
  finally{settingsSave.disabled=settingsReload.disabled=false;}
 };
-async function loadTouchscreenLanguage(){
- const form=$('#touchscreen-language-form'),select=form.elements.language;
- const button=form.querySelector('button'),error=$('#touchscreen-language-error');
- select.disabled=button.disabled=true;
- try{
-  touchscreenLanguage=await api('/api/touchscreen-language');
-  select.value=touchscreenLanguage.language;
-  writeCopy(error,'');
-  select.disabled=button.disabled=false;
- }catch(failure){writeCopy(error,failureCopy(failure));}
+function selectionPreference(name, field, savedMessage){
+ const form=$(`#${name}-form`),select=form.elements[field];
+ const button=form.querySelector('button'),error=$(`#${name}-error`);
+ const path=`/api/${name}`;
+ let document;
+ async function load(){
+  document=null;
+  select.disabled=button.disabled=true;
+  try{
+   document=await api(path);
+   select.value=document[field];
+   writeCopy(error,'');
+   select.disabled=button.disabled=false;
+  }catch(failure){writeCopy(error,failureCopy(failure));}
+ }
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(!document||select.disabled)return;
+  select.disabled=button.disabled=true;
+  try{
+   document=await api(path,'PUT',{revision:document.revision,[field]:select.value});
+   writeCopy(error,'');
+   notice(translate(savedMessage));
+  }catch(failure){
+   if(failure.status===409)await load();
+   writeCopy(error,failureCopy(failure));
+  }finally{select.disabled=button.disabled=!document;}
+ };
+ return load;
 }
-$('#touchscreen-language-form').onsubmit=async event=>{
- event.preventDefault();
- const form=event.currentTarget,select=form.elements.language,button=event.submitter;
- const error=$('#touchscreen-language-error');
- if(!touchscreenLanguage||select.disabled)return;
- select.disabled=button.disabled=true;
- try{
-  touchscreenLanguage=await api('/api/touchscreen-language','PUT',{
-   revision:touchscreenLanguage.revision,language:select.value
-  });
-  writeCopy(error,'');
-  notice(translate('Język odtwarzacza zapisany.'));
- }catch(failure){
-  if(failure.status===409){
-   touchscreenLanguage=null;
-   await loadTouchscreenLanguage();
-  }
-  writeCopy(error,failureCopy(failure));
- }finally{select.disabled=button.disabled=!touchscreenLanguage;}
-};
+const loadTouchscreenLanguage=selectionPreference('touchscreen-language','language','Język odtwarzacza zapisany.');
+const loadColorTheme=selectionPreference('color-theme','theme','Motyw kolorystyczny zapisany.');
 async function loadSaverAppearance(){
  const form=$('#saver-appearance-form'),error=$('#saver-appearance-error');
  try{

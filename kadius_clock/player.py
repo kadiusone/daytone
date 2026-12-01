@@ -9,8 +9,8 @@ from typing import NamedTuple
 from pathlib import Path
 
 from .core import atomic_json, http_url, read_json
-from .preferences import (DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
-                          Preferences, SaverAppearance, TouchscreenLanguage, defaults)
+from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
+                          ColorTheme, Preferences, SaverAppearance, TouchscreenLanguage, defaults)
 from .mpd import MPD
 from .net import PANEL_ENDPOINT_FILE, Weather, fetch, read_panel_url
 from .spotify import Spotify, SpotifyError, web_playback_commands
@@ -131,6 +131,9 @@ class Player:
         self.preferences = Preferences(Path(cfg["state_dir"]) / DISPLAY_FILE, cfg,
                                        legacy_path=Path(cfg["state_dir"]) / "display.json")
         self.saver_appearance_store = SaverAppearance(Path(cfg["state_dir"]) / SAVER_APPEARANCE_FILE, cfg)
+        self.color_theme_store = ColorTheme(Path(cfg["state_dir"]) / COLOR_THEME_FILE, cfg)
+        self.data["color_theme"] = self.color_theme_store.default_values(cfg)
+        self.data["color_theme_error"] = ""
         self.touchscreen_language_store = TouchscreenLanguage(Path(cfg["state_dir"]) / TOUCHSCREEN_LANGUAGE_FILE, cfg)
         self.data["touchscreen_language"] = self.touchscreen_language_store.default_values(cfg)
         self.data["saver_appearance"] = self.saver_appearance_store.default_values(cfg)
@@ -157,6 +160,10 @@ class Player:
             return result
 
     def refresh_preferences(self):
+        try:
+            self.update(color_theme=self.color_theme_store.read(), color_theme_error="")
+        except (ValueError, OSError):
+            self.update(color_theme_error="Nie odczytano motywu.")
         try:
             self.update(touchscreen_language=self.touchscreen_language_store.read())
         except (ValueError, OSError):

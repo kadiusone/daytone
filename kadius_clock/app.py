@@ -22,6 +22,7 @@ from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
 
+THEME_LABELS = {"dark": "Ciemny", "amber": "Bursztynowy", "blue": "Niebieski", "light": "Jasny"}
 DARK = PALETTES[DEFAULT_THEME]
 BG = DARK.background
 PANEL = DARK.surface
@@ -90,6 +91,10 @@ class UI:
         self.more_open = False
         self.language = player.snapshot()["touchscreen_language"]
         self.language_error = ""
+        self.color_theme = player.snapshot()["color_theme"]
+        self.palette = PALETTES[self.color_theme["theme"]]
+        self.theme_draft = None
+        self.theme_error = ""
         self.settings_path = None if player.demo else Path(cfg["state_dir"]) / DISPLAY_FILE
         self.preferences_document = player.snapshot()["display_settings"]
         self.display_settings = {k: self.preferences_document[k] for k in ("saver_enabled", "saver_seconds")}
@@ -127,14 +132,16 @@ class UI:
         self.logo_surfaces = OrderedDict()
         self.clock_surfaces = OrderedDict()
 
-    def text(self, value, pos, size=18, color=TEXT, width=None):
+    def text(self, value, pos, size=18, color=None, width=None):
+        color = self.palette.text if color is None else color
         value = str(value).replace("\n", " ")
         font = self.fonts[size]
         if width:
             value = self.fit_text(value, size, width)
         self.canvas.blit(font.render(value, True, color), pos)
 
-    def clock_surface(self, value, size, color=TEXT):
+    def clock_surface(self, value, size, color=None):
+        color = self.palette.text if color is None else color
         font = self.fonts[size]
         key = (value, font, color)
         cached = self.clock_surfaces.get(key)
@@ -166,14 +173,14 @@ class UI:
     def button(self, rect, label, action, value=None, selected=False, enabled=True):
         pg = self.pg
         rect = pg.Rect(rect)
-        pg.draw.rect(self.canvas, ACCENT if selected and enabled else PANEL, rect, border_radius=12)
-        color = DARK.inactive if not enabled else ON_ACCENT if selected else TEXT
+        pg.draw.rect(self.canvas, self.palette.accent if selected and enabled else self.palette.surface, rect, border_radius=12)
+        color = self.palette.inactive if not enabled else self.palette.on_accent if selected else self.palette.text
         if not enabled:
-            pg.draw.rect(self.canvas, DARK.outline, rect, width=1, border_radius=12)
+            pg.draw.rect(self.canvas, self.palette.outline, rect, width=1, border_radius=12)
         if action in ('stations', 'reorder_mode') and label == "Wróć":
             x, y = rect.center
-            pg.draw.line(self.canvas, ACCENT, (x - 12, y), (x + 12, y), 3)
-            pg.draw.lines(self.canvas, ACCENT, False, ((x - 2, y - 10), (x - 12, y), (x - 2, y + 10)), 3)
+            pg.draw.line(self.canvas, self.palette.accent, (x - 12, y), (x + 12, y), 3)
+            pg.draw.lines(self.canvas, self.palette.accent, False, ((x - 2, y - 10), (x - 12, y), (x - 2, y + 10)), 3)
         elif action == 'reorder_move':
             x, y = rect.center
             direction = value[1]
@@ -211,7 +218,8 @@ class UI:
             value = value[:-1]
         return value + "…"
 
-    def wrapped_text(self, value, pos, size, width, color=TEXT, lines=2):
+    def wrapped_text(self, value, pos, size, width, color=None, lines=2):
+        color = self.palette.text if color is None else color
         remaining = str(value).replace("\n", " ").strip()
         x, y = pos
         for line in range(lines):
@@ -235,13 +243,13 @@ class UI:
     def cover(self, rect, image):
         pg = self.pg
         rect = pg.Rect(rect)
-        pg.draw.rect(self.canvas, PANEL, rect, border_radius=16)
+        pg.draw.rect(self.canvas, self.palette.surface, rect, border_radius=16)
         if image:
             self.canvas.blit(image, image.get_rect(center=rect.center))
             return
         for radius in (rect.width // 3, rect.width // 4, rect.width // 7):
-            pg.draw.circle(self.canvas, DARK.cover_rings, rect.center, radius, 2)
-        pg.draw.circle(self.canvas, ACCENT, rect.center, 7)
+            pg.draw.circle(self.canvas, self.palette.cover_rings, rect.center, radius, 2)
+        pg.draw.circle(self.canvas, self.palette.accent, rect.center, 7)
 
     def scaled_cover(self, size):
         if self.art_surface is None:
@@ -266,9 +274,9 @@ class UI:
         self.full_player_background = None
         if self.art_surface is not None and color is not None:
             corners = pg.Surface((2, 2))
-            corners.fill(BG)
+            corners.fill(DARK.background)
             # Keep the warmest corner behind the artwork and leave the text side dark.
-            corners.set_at((0, 0), tuple(base + channel // 4 for base, channel in zip(BG, color)))
+            corners.set_at((0, 0), tuple(base + channel // 4 for base, channel in zip(DARK.background, color)))
             self.full_player_background = pg.transform.smoothscale(corners, self.canvas.get_size())
         self.last_art = raw
 
@@ -295,10 +303,10 @@ class UI:
         message = self.tr(message)
         pg = self.pg
         rect = pg.Rect(rect)
-        pg.draw.rect(self.canvas, PANEL, rect, border_radius=8)
+        pg.draw.rect(self.canvas, self.palette.surface, rect, border_radius=8)
         x, y = rect.x + 17, rect.centery
         pg.draw.circle(self.canvas, color, (x, y), 8, 1)
-        if color == MUTED:
+        if color == self.palette.muted:
             pg.draw.circle(self.canvas, color, (x, y - 4), 1)
             pg.draw.line(self.canvas, color, (x, y - 1), (x, y + 4), 2)
         else:
@@ -317,19 +325,19 @@ class UI:
         if state["station_play_error"]:
             identifier = state["station_retry"]
             if identifier is None:
-                return state["station_play_error"], ERROR, None
+                return state["station_play_error"], self.palette.error, None
             if any(s["id"] == identifier for s in state["stations"]):
-                return state["station_play_error"], ERROR, ("retry_station", identifier)
-            return "Stacja nie jest już na liście. Wybierz inną.", ERROR, None
+                return state["station_play_error"], self.palette.error, ("retry_station", identifier)
+            return "Stacja nie jest już na liście. Wybierz inną.", self.palette.error, None
         if state["error"] or state["poll_error"]:
-            return state["error"] or state["poll_error"], ERROR, None
+            return state["error"] or state["poll_error"], self.palette.error, None
         if playback_busy:
-            return "Przełączanie źródła…", MUTED, None
+            return "Przełączanie źródła…", self.palette.muted, None
         if state["source"] == "spotify" and (
             not state["api"] or (state["state"] in ("playing", "paused")
                                  and not any(transport_allowed(state, action, tick) for action in TRANSPORT_ACTIONS))
         ):
-            return "Sterowanie z telefonu", MUTED, None
+            return "Sterowanie z telefonu", self.palette.muted, None
         return None
 
     def draw_progress(self, state, tick, x, y, width):
@@ -337,9 +345,9 @@ class UI:
         if state["source"] != "spotify" or not state["api"] or sample is None:
             return
         position = sample.position(tick)
-        self.pg.draw.rect(self.canvas, PANEL, (x, y, width, 5), border_radius=2)
+        self.pg.draw.rect(self.canvas, self.palette.surface, (x, y, width, 5), border_radius=2)
         if position is None:
-            self.text(self.tr("Pozycja nieaktualna"), (x, y + 9), 16, MUTED)
+            self.text(self.tr("Pozycja nieaktualna"), (x, y + 9), 16, self.palette.muted)
             return
         rect = self.pg.Rect(x, y - 22, width + 1, 48)
         identity = (sample.item_id, sample.device_id, sample.duration_ms)
@@ -349,49 +357,49 @@ class UI:
             position = self.seek_target(rect, identity, self.seek_drag[3])[-1]
         filled = round(width * position / sample.duration_ms)
         if filled:
-            self.pg.draw.rect(self.canvas, ACCENT, (x, y, filled, 5), border_radius=2)
+            self.pg.draw.rect(self.canvas, self.palette.accent, (x, y, filled, 5), border_radius=2)
         if can_seek:
-            self.pg.draw.circle(self.canvas, ACCENT, (x + filled, y + 2), 7)
+            self.pg.draw.circle(self.canvas, self.palette.accent, (x + filled, y + 2), 7)
         if seek_enabled:
             self.buttons.append((rect, "seek", identity))
         minutes, seconds = divmod(position // 1000, 60)
-        self.text(f"{minutes}:{seconds:02}", (x, y + 9), 16, MUTED)
+        self.text(f"{minutes}:{seconds:02}", (x, y + 9), 16, self.palette.muted)
         minutes, seconds = divmod(sample.duration_ms // 1000, 60)
-        duration = self.fonts[16].render(f"{minutes}:{seconds:02}", True, MUTED)
+        duration = self.fonts[16].render(f"{minutes}:{seconds:02}", True, self.palette.muted)
         self.canvas.blit(duration, duration.get_rect(topright=(x + width, y + 9)))
 
     def fullscreen(self, state, now, passive=False):
-        self.text(state["source"].upper(), (28, 22), 18, ACCENT)
-        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 24, MUTED), (530, 18))
+        self.text(state["source"].upper(), (28, 22), 18, self.palette.accent)
+        self.canvas.blit(self.clock_surface(now.strftime("%H:%M"), 24, self.palette.muted), (530, 18))
         if not passive:
             self.button((648, 10, 124, 48), "Wróć", "fullscreen")
         title, artist = self.track_text(state)
         if passive:
             self.cover((28, 52, 320, 320), self.art_passive)
             self.wrapped_text(title, (376, 99), 32, 396, lines=3)
-            self.wrapped_text(artist, (376, 231), 24, 396, MUTED)
+            self.wrapped_text(artist, (376, 231), 24, 396, self.palette.muted)
         else:
             self.cover(FULL_PLAYER_COVER, self.art_full)
             artist_y = self.wrapped_text(title, (376, 122), 36, 396) + 8
-            self.wrapped_text(artist, (376, artist_y), 22, 396, MUTED)
+            self.wrapped_text(artist, (376, artist_y), 22, 396, self.palette.muted)
 
     def draw_more_menu(self, state):
         self.station_logos.request(())
-        self.canvas.fill(BG)
+        self.canvas.fill(self.palette.background)
         self.text(self.tr("Więcej opcji"), (28, 28), 28)
-        self.pg.draw.rect(self.canvas, PANEL, (28, 92, 744, 156), border_radius=16)
+        self.pg.draw.rect(self.canvas, self.palette.surface, (28, 92, 744, 156), border_radius=16)
         self.text(self.tr("Panel WWW"), (52, 110), 20)
         if state["panel_url"]:
-            self.text(state["panel_url"], (52, 146), 32, ACCENT, 696)
-            self.text(self.tr("Otwórz ten adres na urządzeniu w tej samej sieci."), (52, 200), 18, MUTED, 696)
+            self.text(state["panel_url"], (52, 146), 32, self.palette.accent, 696)
+            self.text(self.tr("Otwórz ten adres na urządzeniu w tej samej sieci."), (52, 200), 18, self.palette.muted, 696)
         else:
-            self.text(self.tr("Panel WWW jest niedostępny w sieci lokalnej."), (52, 146), 22, MUTED, 696)
+            self.text(self.tr("Panel WWW jest niedostępny w sieci lokalnej."), (52, 146), 22, self.palette.muted, 696)
         self.text(self.tr("Język odtwarzacza"), (28, 286), 22)
         for index, language in enumerate(TOUCHSCREEN_LANGUAGES):
             self.button((540 + index * 120, 267, 112, 58), language.upper(),
                         "touchscreen_language", language, selected=language == self.language["language"])
         if self.language_error:
-            self.text(self.tr(self.language_error), (28, 337), 18, ERROR, 744)
+            self.text(self.tr(self.language_error), (28, 337), 18, self.palette.error, 744)
         if state["source"] == "spotify":
             enabled = not state["busy"] and not state.get("audio_pending")
             self.button((332, 386, 440, 64), "Zatrzymaj Spotify", "stop", enabled=enabled)
@@ -399,14 +407,14 @@ class UI:
 
     def _draw_header_icons(self):
         pg = self.pg
-        icon = MUTED
+        icon = self.palette.muted
         # Ekran: monitor outline with a stand.
         self.pg.draw.rect(self.canvas, icon, (504, 20, 20, 14), 2, border_radius=1)
         self.pg.draw.line(self.canvas, icon, (514, 34), (514, 40), 2)
         self.pg.draw.line(self.canvas, icon, (506, 40), (522, 40), 2)
         # Noc: crescent moon.
         pg.draw.circle(self.canvas, icon, (663, 27), 8, 2)
-        pg.draw.circle(self.canvas, PANEL, (667, 24), 7)
+        pg.draw.circle(self.canvas, self.palette.surface, (667, 24), 7)
 
     def display_clock_preferences(self, state):
         self.text(self.tr("Zegar wygaszacza"), (28, 28), 28)
@@ -417,13 +425,30 @@ class UI:
                         selected=draft["style"] == style)
         self.button((28, 186, 310, 52), "Bursztynowy zegar nocą", "clock_amber", selected=draft["night_amber"])
         if draft != saved and not self.clock_error:
-            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, AMBER)
+            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, self.palette.warning)
         error = self.clock_error or state["saver_appearance_error"]
         if error:
-            self.status_panel((214, 414, 372, 56), error, ERROR)
+            self.status_panel((214, 414, 372, 56), error, self.palette.error)
         self.button((28, 414, 174, 56), "Anuluj", "clock_cancel")
         self.button((598, 414, 174, 56), "Zapisz", "clock_save", selected=True,
                     enabled=draft["revision"] == saved["revision"] and not state["saver_appearance_error"])
+
+    def display_theme_preferences(self, read_error):
+        self.text(self.tr("Motyw kolorystyczny"), (28, 28), 28)
+        for index, (theme, label) in enumerate(THEME_LABELS.items()):
+            self.button((28 + 188 * index, 112, 180, 56), label, "theme_select", theme,
+                        selected=theme == self.theme_draft["theme"])
+        if self.theme_draft["theme"] != self.color_theme["theme"]:
+            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, self.palette.warning)
+        conflict = self.theme_draft["revision"] != self.color_theme["revision"]
+        error = self.theme_error or read_error
+        if conflict and not error:
+            error = "Motyw zmieniono w panelu. Otwórz ponownie."
+        if error:
+            self.status_panel((214, 414, 372, 56), error, self.palette.error)
+        self.button((28, 414, 174, 56), "Anuluj", "theme_cancel")
+        self.button((598, 414, 174, 56), "Zapisz", "theme_save", selected=True,
+                    enabled=not read_error and not conflict)
 
     def display_preferences(self, preferences_error, busy):
         self.text(self.tr("Wygląd ekranu"), (28, 28), 28)
@@ -431,11 +456,11 @@ class UI:
             self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
                         selected=page == self.settings_page)
         if self.settings_page == 0:
-            self.text(self.tr("Wygaszacz: zegar lub okładka"), (28, 104), 24, TEXT, 540)
+            self.text(self.tr("Wygaszacz: zegar lub okładka"), (28, 104), 24, self.palette.text, 540)
             enabled = self.settings_draft["saver_enabled"]
             self.button((588, 92, 184, 48), "Włączony" if enabled else "Wyłączony",
                         "saver_enabled", selected=enabled)
-            self.text(self.tr("Po bezczynności"), (28, 166), 18, MUTED)
+            self.text(self.tr("Po bezczynności"), (28, 166), 18, self.palette.muted)
             for index, seconds in enumerate(SAVER_TIMEOUTS):
                 label = f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
                 self.button((28 + index * 190, 196, 174, 56), label, "saver_seconds", seconds,
@@ -448,7 +473,7 @@ class UI:
                           ("saver_night_percent", "W nocy", 236))
             self.button((28, 321, 248, 48), "Styl zegara", "clock_settings")
             self.wrapped_text(self.tr("Pora dnia według harmonogramu nocy. Pierwszy dotyk przywraca jasność obsługi."),
-                              (298, 323), 16, 474, MUTED)
+                              (298, 323), 16, 474, self.palette.muted)
         elif self.settings_page == 2:
             brightness = ()
             enabled = self.settings_draft["protection_enabled"]
@@ -461,8 +486,8 @@ class UI:
                             "blank_after_minutes", minutes, selected=minutes == self.settings_draft["blank_after_minutes"],
                             enabled=enabled)
             self.wrapped_text(self.tr("Przesuwa zegar i okładkę co minutę. Podczas muzyki pozostaje okładka; pełne wygaszenie dotyczy pauzy/stopu. Dotyk budzi ekran."),
-                              (28, 300), 18, 744, MUTED)
-            self.text(self.tr("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia."), (28, 362), 16, MUTED, 744)
+                              (28, 300), 18, 744, self.palette.muted)
+            self.text(self.tr("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia."), (28, 362), 16, self.palette.muted, 744)
         else:
             brightness = ()
             self.text(self.tr("Układ stacji radiowych"), (28, 104), 24)
@@ -470,29 +495,31 @@ class UI:
             for index, ((key, _, _, _), label) in enumerate(zip(STATION_LAYOUTS, descriptions)):
                 self.button((28, 152 + index * 68, 744, 56), label, 'settings_station_layout', key,
                             selected=key == self.settings_draft['station_layout'])
-            self.text(self.tr('Układ można też zmienić bezpośrednio na liście stacji.'), (28, 368), 18, MUTED, 744)
+            self.text(self.tr('Układ można też zmienić bezpośrednio na liście stacji.'), (28, 368), 18, self.palette.muted, 744)
         for key, label, y in brightness:
             self.text(self.tr(label), (28, y + 12), 18, width=228)
             rect = self.pg.Rect(266, y, 350, 48)
             percent = self.settings_draft[key]
             left, right = rect.left + 12, rect.right - 12
             thumb = left + round((right - left) * (percent - 1) / 99)
-            self.pg.draw.rect(self.canvas, PANEL, (left, rect.centery - 3, right - left, 6), border_radius=3)
+            self.pg.draw.rect(self.canvas, self.palette.surface, (left, rect.centery - 3, right - left, 6), border_radius=3)
             if thumb > left:
-                self.pg.draw.rect(self.canvas, ACCENT, (left, rect.centery - 3, thumb - left, 6), border_radius=3)
-            self.pg.draw.circle(self.canvas, ACCENT, (thumb, rect.centery), 12)
+                self.pg.draw.rect(self.canvas, self.palette.accent, (left, rect.centery - 3, thumb - left, 6), border_radius=3)
+            self.pg.draw.circle(self.canvas, self.palette.accent, (thumb, rect.centery), 12)
             self.buttons.append((rect, "brightness_slider", key))
-            self.text(f"{percent}%", (617, y + 12), 20, ACCENT)
+            self.text(f"{percent}%", (617, y + 12), 20, self.palette.accent)
             active = self.brightness_preview is not None and self.brightness_preview[0] == key
             self.button((674, y, 98, 48), "Trwa…" if active else "Podgląd", "brightness_preview", key,
                         selected=active)
         if self.settings_draft != self.settings_saved:
-            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, AMBER)
+            self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, self.palette.warning)
         if self.brightness_preview:
-            self.text(self.tr("Tymczasowy podgląd · 5 s"), (28, 388), 16, ACCENT)
+            self.text(self.tr("Tymczasowy podgląd · 5 s"), (28, 388), 16, self.palette.accent)
         error = self.settings_error or self.preview_error or preferences_error
         if error:
-            self.status_panel((214, 414, 372, 56), error, ERROR)
+            self.status_panel((214, 414, 372, 56), error, self.palette.error)
+        else:
+            self.button((214, 414, 372, 56), "Motyw kolorystyczny", "theme_settings")
         self.button((28, 414, 174, 56), "Anuluj", "settings_cancel")
         self.button((598, 414, 174, 56), "Ponów" if self.settings_retry else "Zapisz", "settings_save",
                     selected=True, enabled=not self.settings_conflict and not (busy and self.settings_retry))
@@ -536,7 +563,7 @@ class UI:
             return
         style = state["saver_appearance"]["style"]
         amber = self.night_period and state["saver_appearance"]["night_amber"]
-        color = (135, 97, 76) if amber else MUTED
+        color = (135, 97, 76) if amber else self.palette.muted
         detail = (92, 66, 53) if amber else (120, 136, 140)
         value = now.strftime("%H:%M")
         clock = (self.retro_clock(value, color) if style == "retro"
@@ -553,7 +580,7 @@ class UI:
 
     def stations(self, state):
         if self.favorite_mode:
-            self.text(self.tr("Oznacz stacje"), (300, 24), 16, MUTED)
+            self.text(self.tr("Oznacz stacje"), (300, 24), 16, self.palette.muted)
             self.button((414, 10, 62, 48), "✓", "favorite_mode", selected=True)
         else:
             self.button((300, 10, 112, 48), 'Gotowe' if self.reorder_mode else 'Kolejność',
@@ -591,7 +618,7 @@ class UI:
             selected = state['source'] == 'radio' and station['id'] == state['station_id']
             playing = selected and state['state'] == 'playing'
             if self.favorite_mode:
-                self.pg.draw.rect(self.canvas, PANEL, rect, border_radius=10)
+                self.pg.draw.rect(self.canvas, self.palette.surface, rect, border_radius=10)
                 self.text(station["name"], (rect.x + 16, rect.y + 11), 20, width=rect.width - 100)
                 favorite = bool(station.get("favorite"))
                 self.button((rect.right - 62, rect.y, 60, 48), "★" if favorite else "☆", "favorite",
@@ -600,20 +627,20 @@ class UI:
             else:
                 self.station_card(rect, station, selected, playing)
         if not stations and self.favorites_only:
-            self.text(self.tr("Brak ulubionych stacji."), (28, 180), 24, MUTED, 744)
+            self.text(self.tr("Brak ulubionych stacji."), (28, 180), 24, self.palette.muted, 744)
             self.button((28, 225, 248, 48), "Wróć do wszystkich", "favorite_filter", False)
         elif not stations:
-            self.text(self.tr("Nie dodano jeszcze żadnej stacji."), (28, 180), 24, MUTED, 744)
-            self.text(self.tr("Dodaj je w panelu WWW."), (28, 220), 20, MUTED, 744)
+            self.text(self.tr("Nie dodano jeszcze żadnej stacji."), (28, 180), 24, self.palette.muted, 744)
+            self.text(self.tr("Dodaj je w panelu WWW."), (28, 220), 20, self.palette.muted, 744)
         if pages > 1:
             self.button((28, 414, 124, 48), "Wstecz", "page", -1, enabled=self.page > 0)
             self.button((648, 414, 124, 48), "Dalej", "page", 1, enabled=self.page < pages - 1)
-        self.text(f"{self.page + 1} / {pages}", (374, 400), 16, MUTED)
+        self.text(f"{self.page + 1} / {pages}", (374, 400), 16, self.palette.muted)
 
     def station_order(self, state):
         self.station_logos.request(())
         self.text(self.tr('Kolejność stacji'), (28, 86), 28)
-        self.text(self.tr('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.'), (28, 118), 16, MUTED, 660)
+        self.text(self.tr('Wybierz stację i przesuń ją strzałkami. Zmiany zapisują się od razu.'), (28, 118), 16, self.palette.muted, 660)
         self.button((708, 80, 64, 48), 'Wróć', 'reorder_mode', enabled=not state['reorder_pending'])
         records = state['stations']
         if self.reorder_pending_id and not state['reorder_pending']:
@@ -637,26 +664,26 @@ class UI:
                                 (record['id'], delta, ids, state['stations_revision']),
                                 enabled=not state['reorder_pending'] and 0 <= index + delta < len(records))
         if not records:
-            self.text(self.tr('Nie dodano jeszcze żadnej stacji.'), (28, 180), 24, MUTED, 744)
+            self.text(self.tr('Nie dodano jeszcze żadnej stacji.'), (28, 180), 24, self.palette.muted, 744)
         if pages > 1:
             self.button((28, 414, 124, 48), 'Wstecz', 'page', -1,
                         enabled=self.page > 0 and not state['reorder_pending'])
             self.button((648, 414, 124, 48), 'Dalej', 'page', 1,
                         enabled=self.page < pages - 1 and not state['reorder_pending'])
-        self.text(f'{self.page + 1} / {pages}', (374, 400), 16, MUTED)
+        self.text(f'{self.page + 1} / {pages}', (374, 400), 16, self.palette.muted)
 
     def station_card(self, rect, station, selected, playing):
         pg = self.pg
-        pg.draw.rect(self.canvas, PANEL, rect, border_radius=10)
+        pg.draw.rect(self.canvas, self.palette.surface, rect, border_radius=10)
         if selected:
-            pg.draw.rect(self.canvas, ACCENT if playing else MUTED, rect, width=2, border_radius=10)
+            pg.draw.rect(self.canvas, self.palette.accent if playing else self.palette.muted, rect, width=2, border_radius=10)
         self.buttons.append((rect, 'station', station['id']))
         if self.station_layout == 'list':
             logo = pg.Rect(rect.x + 8, rect.y + 6, 36, 36)
-            self.text(station['name'], (rect.x + 58, rect.y + 12), 20, TEXT, rect.width - 160)
+            self.text(station['name'], (rect.x + 58, rect.y + 12), 20, self.palette.text, rect.width - 160)
             if selected:
                 self.text(self.tr('GRA' if playing else 'WYBRANA'), (rect.right - 98, rect.y + 17), 16,
-                          ACCENT if playing else MUTED, 90)
+                          self.palette.accent if playing else self.palette.muted, 90)
         else:
             size = 60 if self.station_layout == 'tiles' else 32
             logo = pg.Rect(rect.centerx - size // 2, rect.y + 8, size, size)
@@ -665,9 +692,9 @@ class UI:
                               rect.width - 24, lines=2 if self.station_layout == 'tiles' else 1)
             if selected:
                 for index, bar in enumerate((6, 14, 10) if playing else (2, 2, 2)):
-                    pg.draw.rect(self.canvas, ACCENT if playing else MUTED,
+                    pg.draw.rect(self.canvas, self.palette.accent if playing else self.palette.muted,
                                  (rect.right - 26 + index * 5, rect.y + 22 - bar, 3, bar))
-        pg.draw.rect(self.canvas, BG, logo, border_radius=6)
+        pg.draw.rect(self.canvas, self.palette.background, logo, border_radius=6)
         url = station.get('cover', '')
         raw = self.station_logos.get(url)
         surface = None
@@ -688,7 +715,7 @@ class UI:
             self.canvas.blit(surface, surface.get_rect(center=logo.center))
         else:
             initials = ''.join(word[0] for word in station['name'].split()[:2]).upper()
-            label = self.fonts[16].render(self.fit_text(initials, 16, logo.width - 4), True, ACCENT)
+            label = self.fonts[16].render(self.fit_text(initials, 16, logo.width - 4), True, self.palette.accent)
             self.canvas.blit(label, label.get_rect(center=logo.center))
 
     def station_capacity(self):
@@ -701,17 +728,17 @@ class UI:
         connected = status['state'] == 'connected'
         signal = status.get('signal')
         level = 0 if signal is None else 1 + (signal >= 34) + (signal >= 67)
-        color = ACCENT if connected and (signal is None or signal >= 34) else AMBER
+        color = self.palette.accent if connected and (signal is None or signal >= 34) else self.palette.warning
         x, y = center
         for index, radius in enumerate((8, 14, 20)):
-            self.pg.draw.arc(self.canvas, color if connected and index < level else DARK.outline,
+            self.pg.draw.arc(self.canvas, color if connected and index < level else self.palette.outline,
                              (x - radius, y + 8 - radius, radius * 2, radius * 2),
                              math.pi / 4, math.pi * 3 / 4, 3)
-        self.pg.draw.circle(self.canvas, color if connected else MUTED, (x, y + 8), 3)
+        self.pg.draw.circle(self.canvas, color if connected else self.palette.muted, (x, y + 8), 3)
         if status['state'] == 'disconnected':
-            self.pg.draw.line(self.canvas, AMBER, (x - 16, y - 14), (x + 16, y + 12), 3)
+            self.pg.draw.line(self.canvas, self.palette.warning, (x - 16, y - 14), (x + 16, y + 12), 3)
         elif status['state'] == 'unknown' or signal is None:
-            self.text('?', (x + 20, y - 9), 16, MUTED)
+            self.text('?', (x + 20, y - 9), 16, self.palette.muted)
 
     def show_station_page(self):
         state = self.player.snapshot()
@@ -723,29 +750,29 @@ class UI:
         draw = self.pg.draw
         x, y = center
         if description == "Bezchmurnie":
-            draw.circle(self.canvas, AMBER, center, 10, 2)
+            draw.circle(self.canvas, self.palette.warning, center, 10, 2)
             for dx, dy in ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1),
                            (0, -1), (1, -1)):
-                draw.line(self.canvas, AMBER, (x + dx * 13, y + dy * 13),
+                draw.line(self.canvas, self.palette.warning, (x + dx * 13, y + dy * 13),
                           (x + dx * 17, y + dy * 17), 2)
         elif description == "Pogoda":
-            draw.circle(self.canvas, MUTED, center, 20, 2)
-            draw.line(self.canvas, MUTED, (x - 7, y), (x + 7, y), 2)
+            draw.circle(self.canvas, self.palette.muted, center, 20, 2)
+            draw.line(self.canvas, self.palette.muted, (x - 7, y), (x + 7, y), 2)
         elif description == "Mgła":
             for dy in (-9, 0, 9):
-                draw.line(self.canvas, MUTED, (x - 18, y + dy), (x + 18, y + dy), 2)
+                draw.line(self.canvas, self.palette.muted, (x - 18, y + dy), (x + 18, y + dy), 2)
         else:
             for dx, dy, radius in ((-12, 0, 9), (-3, -7, 13), (10, -2, 10), (15, 2, 7)):
-                draw.circle(self.canvas, MUTED, (x + dx, y + dy), radius)
-            draw.rect(self.canvas, MUTED, (x - 12, y - 2, 28, 11))
+                draw.circle(self.canvas, self.palette.muted, (x + dx, y + dy), radius)
+            draw.rect(self.canvas, self.palette.muted, (x - 12, y - 2, 28, 11))
             if description in ("Deszcz", "Mżawka"):
                 for dx in (-10, 0, 10):
-                    draw.line(self.canvas, ACCENT, (x + dx, y + 13), (x + dx - 3, y + 19), 2)
+                    draw.line(self.canvas, self.palette.accent, (x + dx, y + 13), (x + dx - 3, y + 19), 2)
             elif description == "Śnieg":
                 for dx, dy in ((-10, 15), (0, 19), (10, 15)):
-                    draw.circle(self.canvas, TEXT, (x + dx, y + dy), 2)
+                    draw.circle(self.canvas, self.palette.text, (x + dx, y + dy), 2)
             elif description == "Burza":
-                draw.lines(self.canvas, AMBER, False, ((x + 2, y + 10), (x - 3, y + 17),
+                draw.lines(self.canvas, self.palette.warning, False, ((x + 2, y + 10), (x - 3, y + 17),
                                                        (x + 3, y + 17), (x - 2, y + 23)), 2)
 
     def dashboard_weather(self, weather):
@@ -756,33 +783,33 @@ class UI:
 
         details = (24, 330, 240, 48)
         if self.weather_details:
-            self.wrapped_text(city, (24, 219), 16, 240, ACCENT)
+            self.wrapped_text(city, (24, 219), 16, 240, self.palette.accent)
             if weather:
                 self.text(f'{self.tr("Odcz.")} {weather["apparent_temperature"]:.0f}° · '
                           f'{self.tr("Wiatr")} {weather["wind_speed_10m"]:.0f} km/h',
                           (24, 263), 16)
                 label = "!  Nieaktualne · " if stale else "Aktualizacja: "
-                self.text(self.tr(label) + stamp.strftime("%d.%m %H:%M"), (24, 284), 16, AMBER if stale else MUTED)
+                self.text(self.tr(label) + stamp.strftime("%d.%m %H:%M"), (24, 284), 16, self.palette.warning if stale else self.palette.muted)
             else:
                 self.text(self.tr("Pogoda niedostępna"), (24, 269), 18)
                 self.weather_icon("Pogoda", (239, 275))
-            self.text(self.tr("Dane: Open-Meteo.com"), (24, 305), 16, MUTED)
+            self.text(self.tr("Dane: Open-Meteo.com"), (24, 305), 16, self.palette.muted)
             self.button(details, "Wróć", "weather")
             return
 
-        self.text(city, (24, 219), 16, ACCENT, 240)
+        self.text(city, (24, 219), 16, self.palette.accent, 240)
         description = weather_description(weather["weather_code"]) if weather else "Pogoda"
         self.weather_icon(description, (239, 263))
         if weather:
             self.text(f'{weather["temperature_2m"]:.0f}°', (24, 237), 44)
-            self.text(self.tr(description), (24, 287), 18, MUTED)
+            self.text(self.tr(description), (24, 287), 18, self.palette.muted)
             if stale:
-                self.text(self.tr("Aktualizacja: ") + stamp.strftime("%d.%m %H:%M"), (24, 308), 16, AMBER)
+                self.text(self.tr("Aktualizacja: ") + stamp.strftime("%d.%m %H:%M"), (24, 308), 16, self.palette.warning)
         else:
-            self.text(self.tr("Pogoda niedostępna"), (24, 253), 18, MUTED, 188)
+            self.text(self.tr("Pogoda niedostępna"), (24, 253), 18, self.palette.muted, 188)
         self.button(details, "!  Nieaktualna pogoda" if stale else "Szczegóły pogody", "weather")
         if stale:
-            self.pg.draw.rect(self.canvas, AMBER, details, width=2, border_radius=12)
+            self.pg.draw.rect(self.canvas, self.palette.warning, details, width=2, border_radius=12)
 
     def dashboard(self, state, now, compact=False):
         pg = self.pg
@@ -792,7 +819,7 @@ class UI:
         date = f"{weekdays[now.weekday()]}, {now.day} {months[now.month - 1]}"
         self.wrapped_text(date, (24, 172), 18, 240)
         self.dashboard_weather(state["weather"])
-        pg.draw.line(self.canvas, DARK.divider, (276, 80), (276, 376))
+        pg.draw.line(self.canvas, self.palette.divider, (276, 80), (276, 376))
         self.button((296, 80, 234, 48), "RADIO", "stations", selected=state["source"] == "radio")
         self.button((542, 80, 234, 48), "SPOTIFY", "spotify", selected=state["source"] == "spotify")
         cover = pg.Rect((296, 144, 168, 168) if compact else DASHBOARD_COVER)
@@ -800,16 +827,16 @@ class UI:
         self.buttons.append((cover, "fullscreen", None))
         # A visible affordance makes the cover's touch action discoverable.
         badge = pg.Rect(cover.right - 48, cover.bottom - 48, 48, 48)
-        pg.draw.rect(self.canvas, PANEL, badge, border_radius=8)
+        pg.draw.rect(self.canvas, self.palette.surface, badge, border_radius=8)
         for x, y, sx, sy in ((badge.left + 10, badge.top + 10, 1, 1),
                              (badge.right - 10, badge.top + 10, -1, 1),
                              (badge.left + 10, badge.bottom - 10, 1, -1),
                              (badge.right - 10, badge.bottom - 10, -1, -1)):
-            pg.draw.lines(self.canvas, TEXT, False, ((x, y + sy * 8), (x, y), (x + sx * 8, y)), 2)
+            pg.draw.lines(self.canvas, self.palette.text, False, ((x, y + sy * 8), (x, y), (x + sx * 8, y)), 2)
         title, artist = self.track_text(state)
         x = cover.right + 16
         self.wrapped_text(title, (x, 145 if compact else 156), 28, 776 - x)
-        self.wrapped_text(artist, (x, 216 if compact else 233), 20, 776 - x, MUTED)
+        self.wrapped_text(artist, (x, 216 if compact else 233), 20, 776 - x, self.palette.muted)
         if state["source"] == "radio":
             self.button((x, 268 if compact else 304, 776 - x, 48), "Wybierz stację", "stations")
 
@@ -820,6 +847,8 @@ class UI:
         language = state["touchscreen_language"]
         if language["revision"] > self.language["revision"]:
             self.language = language
+        if state["color_theme"]["revision"] >= self.color_theme["revision"]:
+            self.color_theme = state["color_theme"]
         document = state["display_settings"]
         if document["revision"] < self.preferences_document["revision"]:
             document = self.preferences_document
@@ -895,11 +924,13 @@ class UI:
             if not self.backlight_failed:
                 logging.warning("Backlight unavailable; check brightness path and permissions")
                 self.backlight_failed = True
-        if (self.full_player and self.full_player_background is not None
+        theme = self.theme_draft or self.color_theme
+        self.palette = DARK if passive else PALETTES[theme["theme"]]
+        if (self.full_player and self.palette is DARK and self.full_player_background is not None
                 and not (passive or self.settings_open or self.more_open)):
             self.canvas.blit(self.full_player_background, (0, 0))
         else:
-            self.canvas.fill((0, 0, 0) if passive else BG)
+            self.canvas.fill((0, 0, 0) if passive else self.palette.background)
         self.buttons = []
         self.station_page_context = None
         if passive:
@@ -911,7 +942,9 @@ class UI:
         busy = state["busy"] or state["audio_pending"] or state["stations_pending"]
         if self.settings_open:
             self.station_logos.request(())
-            if self.clock_draft is None:
+            if self.theme_draft is not None:
+                self.display_theme_preferences(state["color_theme_error"])
+            elif self.clock_draft is None:
                 self.display_preferences(state["preferences_error"], busy)
             else:
                 self.display_clock_preferences(state)
@@ -925,36 +958,36 @@ class UI:
             return
         playback_busy = state["busy"] or (state["audio_pending"] and not state["quiet_audio_pending"])
         notice = self.playback_notice(state, tick, playback_busy)
-        if not self.full_player and (not notice or notice[1] == MUTED):
+        if not self.full_player and (not notice or notice[1] == self.palette.muted):
             if state["stations_error"]:
-                notice = state["stations_error"], ERROR, ("retry_stations", None)
+                notice = state["stations_error"], self.palette.error, ("retry_stations", None)
             elif self.settings_error:
-                notice = self.settings_error, ERROR, None
+                notice = self.settings_error, self.palette.error, None
         self.wifi_indicator(state)
         if self.full_player:
             self.fullscreen(state, now)
         else:
-            self.text("D A Y T O N E", (28, 18), 20, ACCENT)
+            self.text("D A Y T O N E", (28, 18), 20, self.palette.accent)
             self.button((492, 10, 144, 48), "Ekran", "settings")
             mode = "Auto" if self.night_override is None else "Wł." if self.night_override else "Wył."
             self.button((648, 10, 124, 48), mode, "night")
             self._draw_header_icons()
-            pg.draw.line(self.canvas, DARK.divider, (28, 68), (772, 68))
+            pg.draw.line(self.canvas, self.palette.divider, (28, 68), (772, 68))
             if self.station_list:
                 self.stations(state)
             else:
                 self.dashboard(state, now, compact=bool(notice))
         if self.station_list and not self.full_player:
             if self.reorder_mode and state["reorder_pending"]:
-                self.status_panel((156, 414, 488, 56), "Zapisywanie kolejności…", MUTED)
+                self.status_panel((156, 414, 488, 56), "Zapisywanie kolejności…", self.palette.muted)
             elif self.reorder_mode and state["reorder_error"]:
-                self.status_panel((156, 414, 488, 56), state["reorder_error"], ERROR)
+                self.status_panel((156, 414, 488, 56), state["reorder_error"], self.palette.error)
             elif state["favorite_error"]:
-                self.status_panel((156, 414, 488, 56), state["favorite_error"], ERROR)
+                self.status_panel((156, 414, 488, 56), state["favorite_error"], self.palette.error)
             elif state["stations_error"]:
-                self.status_panel((156, 414, 488, 56), state["stations_error"], ERROR,
+                self.status_panel((156, 414, 488, 56), state["stations_error"], self.palette.error,
                                   ("retry_stations", None), busy or state["reorder_pending"])
-            elif notice and (notice[1] == ERROR or busy):
+            elif notice and (notice[1] == self.palette.error or busy):
                 self.status_panel((156, 414, 488, 56), *notice, busy=busy)
             self.present()
             return
@@ -974,7 +1007,7 @@ class UI:
         self.button((248, 388, 80, 72), ">|", "next", enabled="next" in available)
         self.button((344, 400, 88, 48), "Więcej", "more")
         self.button((448, 392, 56, 56), "−", "volume", -5, enabled="volume" in available)
-        volume = self.fonts[20].render(f'{state["volume"]}%', True, TEXT)
+        volume = self.fonts[20].render(f'{state["volume"]}%', True, self.palette.text)
         self.canvas.blit(volume, volume.get_rect(center=(612, 420)))
         self.button((720, 392, 56, 56), "+", "volume", 5, enabled="volume" in available)
         if notice:
@@ -1152,6 +1185,18 @@ class UI:
                     self.settings_open = True
                     self.settings_page = 0
                     self.settings_revision = self.preferences_document["revision"]
+                elif action == "theme_settings":
+                    self.brightness_preview = None
+                    self.theme_draft = dict(self.color_theme)
+                    self.theme_error = ""
+                    self.buttons = []
+                elif action == "theme_select":
+                    self.theme_draft["theme"] = value
+                elif action == "theme_cancel":
+                    self.theme_draft = None
+                    self.buttons = []
+                elif action == "theme_save":
+                    self.save_color_theme()
                 elif action == "clock_settings":
                     self.brightness_preview = None
                     self.clock_error = ""
@@ -1251,6 +1296,24 @@ class UI:
             self.language_error = "Zmieniono język w panelu. Wybierz ponownie."
         except (OSError, ValueError):
             self.language_error = "Nie zapisano języka. Spróbuj ponownie."
+
+    def save_color_theme(self):
+        revision = self.theme_draft["revision"]
+        theme = self.theme_draft["theme"]
+        try:
+            if self.player.demo:
+                document = dict(theme=theme, revision=revision + 1)
+            else:
+                document = self.player.color_theme_store.save({"theme": theme}, revision)
+        except PreferencesConflict:
+            self.theme_error = "Motyw zmieniono w panelu. Otwórz ponownie."
+        except (OSError, ValueError):
+            self.theme_error = "Nie zapisano motywu. Spróbuj ponownie."
+        else:
+            self.color_theme = document
+            self.player.update(color_theme=document, color_theme_error="")
+            self.theme_draft = None
+            self.buttons = []
 
     def save_clock_preferences(self):
         fields = dict(self.clock_draft)

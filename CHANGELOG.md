@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.4 — 2026-12-01
+
+- Add dark, amber, blue, and light themes for the touchscreen. Preview a theme on the device or save it from the web panel.
+- Keep the screensaver appearance and brightness independent of the selected theme.
+
 ## 1.8.3 — 2026-11-30
 
 - Group touchscreen settings in the web panel and place their save and reload controls inside the same card.

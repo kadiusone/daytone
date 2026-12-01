@@ -109,6 +109,32 @@ class ScreensaverTests(unittest.TestCase):
         image = Image.frombytes('RGB', (800, 480), self.ui.pg.image.tostring(self.ui.canvas, 'RGB'))
         return image.getbbox()
 
+    def test_theme_preview_cancel_save_and_independent_screensaver(self):
+        def tap(action, value=None):
+            rect = next(rect for rect, name, argument in self.ui.buttons
+                        if name == action and (value is None or value == argument))
+            self.ui.touch(rect.center)
+            self.render(100)
+
+        with patch('kadius_clock.app.time.monotonic', return_value=100):
+            self.render(100)
+            tap('settings')
+            tap('theme_settings')
+            tap('theme_select', 'blue')
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['blue'].background)
+            self.assertEqual(self.player.snapshot()['color_theme']['theme'], 'dark')
+            tap('theme_cancel')
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['dark'].background)
+            tap('theme_settings')
+            tap('theme_select', 'light')
+            tap('theme_save')
+            tap('settings_cancel')
+            self.assertEqual(self.player.snapshot()['color_theme']['theme'], 'light')
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['light'].background)
+            self.render(161)
+            self.assertTrue(self.ui.saver_active)
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], (0, 0, 0))
+
     def test_daytime_idle_clock_and_passive_music_switch_do_not_wake(self):
         self.render(100)
         self.render(160)
