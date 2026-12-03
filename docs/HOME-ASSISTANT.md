@@ -4,7 +4,7 @@ The Daytone integration adds one `media_player` per Raspberry Pi. You can play a
 
 ## Connect a player
 
-1. Install a Daytone build with the playback API on the Pi and enable its [LAN panel](WEB-ACCESS.md). For self-managed OTA installations, follow the [signed package guide](OTA.md#build-packages-for-a-self-managed-device) to build from a checkout that includes the integration. Run both the Daytone player and panel services from that build. Use a trusted private network for HTTP. If you have configured HTTPS, use a certificate that Home Assistant trusts.
+1. Install [Daytone 1.8.5 or later](https://github.com/kadiusone/daytone/releases) on the Pi and enable its [LAN panel](WEB-ACCESS.md). For self-managed OTA installations, follow the [signed package guide](OTA.md#build-packages-for-a-self-managed-device) to build the package with your configured key. Run both the Daytone player and panel services from that build. Use a trusted private network for HTTP. If you have configured HTTPS, use a certificate that Home Assistant trusts.
 2. On the Pi, create a playback token as the Daytone service user. Copy the token from your terminal into Home Assistant.
 
    ```sh

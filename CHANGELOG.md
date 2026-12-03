@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.5 — 2026-12-03
+
+- Add a Home Assistant media player for Daytone with station selection, playback controls, and status.
+- Show Spotify Connect track details, artwork, and playback progress in Home Assistant when available.
+- Add [installation and automation instructions](docs/HOME-ASSISTANT.md) for the optional integration.
+
 ## 1.8.4 — 2026-12-01
 
 - Add dark, amber, blue, and light themes for the touchscreen. Preview a theme on the device or save it from the web panel.
