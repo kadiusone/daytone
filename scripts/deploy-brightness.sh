@@ -39,7 +39,7 @@ rollback() {
 trap rollback ERR
 systemctl stop kadius-clock
 if [[ $WEB_ACTIVE == 1 ]]; then systemctl stop kadius-web; fi
-for file in core.py app.py player.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py; do
+for file in core.py app.py player.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py playback_api.py; do
     install -o root -g root -m 0644 "kadius_clock/$file" "/opt/kadius/kadius_clock/$file"
 done
 for file in index.html app.js; do

@@ -14,7 +14,7 @@ prepare_password_setup() {
  trap 'rm -rf -- "$SETUP_ROOT"' EXIT
  chmod 0755 "$SETUP_ROOT"
  install -d -m 0755 "$SETUP_ROOT/kadius_clock"
- for file in __init__.py core.py preferences.py radio_catalog.py stations.py ota_client.py web_access.py web.py; do
+ for file in __init__.py core.py net.py palettes.py preferences.py radio_catalog.py stations.py ota_client.py web_access.py playback_api.py web.py; do
   install -o root -g root -m 0644 "$ROOT/kadius_clock/$file" "$SETUP_ROOT/kadius_clock/$file"
  done
  (
@@ -55,14 +55,14 @@ for file in /etc/kadius/web.env /etc/systemd/system/kadius-web.service; do
  if [[ -e "$file" ]]; then cp -p "$file" "$BACKUP/$(basename "$file")"; fi
 done
 python3 -m py_compile "$ROOT/kadius_clock/web.py" "$ROOT/kadius_clock/preferences.py"
-for file in app.py player.py radio_catalog.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py web_access.py web.py; do
+for file in app.py player.py net.py palettes.py radio_catalog.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py web_access.py playback_api.py web.py; do
  install -o root -g root -m 0644 "$ROOT/kadius_clock/$file" "/opt/kadius/kadius_clock/$file.new"
 done
 install -d -m 0755 /opt/kadius/kadius_clock/web_assets
 for file in index.html app.js app.css; do
  install -o root -g root -m 0644 "$ROOT/kadius_clock/web_assets/$file" "/opt/kadius/kadius_clock/web_assets/$file"
 done
-for file in app.py player.py radio_catalog.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py web_access.py web.py; do mv "/opt/kadius/kadius_clock/$file.new" "/opt/kadius/kadius_clock/$file"; done
+for file in app.py player.py net.py palettes.py radio_catalog.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py web_access.py playback_api.py web.py; do mv "/opt/kadius/kadius_clock/$file.new" "/opt/kadius/kadius_clock/$file"; done
 # Bind only to the Pi LAN interface; Host validation also allows its local DNS name.
 printf 'KADIUS_WEB_BIND=%s\nKADIUS_WEB_IP_HOST=%s:8080\nKADIUS_WEB_PORT=8080\n' "$IP" "$IP" > /etc/kadius/web.env
 chmod 0644 /etc/kadius/web.env

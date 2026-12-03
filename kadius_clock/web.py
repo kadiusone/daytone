@@ -16,6 +16,7 @@ from pathlib import Path
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
 from .net import PANEL_ENDPOINT_FILE, lan_panel_authority
+from .playback_api import API_PREFIX, authorized_device, configure_token, player_request, valid_command
 from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
                           ColorTheme, Preferences, PreferencesConflict, SaverAppearance, TouchscreenLanguage)
 from .radio_catalog import CatalogUnavailable, MAX_OFFSET, PAGE_SIZE, search_stations
@@ -70,6 +71,12 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                 raise http_problem(web.HTTPForbidden, 'host_forbidden', 'Niedozwolony adres urządzenia')
             if secure and not request.secure:
                 raise http_problem(web.HTTPForbidden, 'https_required', 'Wymagane HTTPS')
+            if request.path in (API_PREFIX + "/status", API_PREFIX + "/command"):
+                device = await asyncio.to_thread(authorized_device, state_dir, request.headers.get("Authorization", ""))
+                if not device:
+                    raise http_problem(web.HTTPUnauthorized, "token_required", "A valid playback token is required")
+                request["playback_device"] = device
+                return decorate(await handler(request))
             if request.method not in ('GET', 'HEAD'):
                 if request.headers.get('Origin') != f'{request.scheme}://{request.host}':
                     raise http_problem(web.HTTPForbidden, 'origin_forbidden', 'Niedozwolone źródło żądania')
@@ -282,6 +289,27 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     services=await asyncio.to_thread(service_states))
         return web.json_response(safe)
 
+    async def playback(request):
+        data = {"action": "status"}
+        if request.method == "POST":
+            if request.content_type != "application/json":
+                raise web.HTTPUnsupportedMediaType()
+            data = await body(request)
+            if not valid_command(data):
+                raise ValueError("Invalid playback command")
+        try:
+            result = await asyncio.to_thread(player_request, state_dir, data)
+        except (OSError, ValueError):
+            return error_response(503, "player_unavailable", "Daytone player is unavailable")
+        if request.method != "POST":
+            return web.json_response({"device_id": request["playback_device"], **result})
+        outcome = result["result"]
+        if outcome == "unknown_station":
+            return error_response(404, outcome, "Unknown station")
+        if outcome in ("busy", "unsupported"):
+            return error_response(409, outcome, "The player cannot accept this command now")
+        return web.json_response({"accepted": True}, status=202)
+
     async def ota_status(request):
         try:
             result = await asyncio.to_thread(ota_client.request, 'status')
@@ -320,7 +348,8 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         result = await asyncio.to_thread(ota_client.request, 'rollback', expected=data['confirm'])
         return web.json_response(result, status=202)
 
-    app.add_routes([web.get('/', asset), web.get('/app.js', asset), web.get('/app.css', asset),
+    app.add_routes([web.get(API_PREFIX + '/status', playback), web.post(API_PREFIX + '/command', playback),
+                    web.get('/', asset), web.get('/app.js', asset), web.get('/app.css', asset),
                     web.post('/api/login', login), web.get('/api/session', session), web.post('/api/logout', logout),
                     web.get('/api/stations', station_list), web.post('/api/stations', station_change),
                     web.get('/api/station-search', station_search),
@@ -359,6 +388,9 @@ def main():
     parser.add_argument('--config', default='/etc/kadius/clock.json')
     parser.add_argument('--set-password', action='store_true')
     parser.add_argument('--disable-password', action='store_true', help='Explicit local administrator action')
+    playback_token = parser.add_mutually_exclusive_group()
+    playback_token.add_argument('--create-playback-token', action='store_true', help='Create or replace the Home Assistant token')
+    playback_token.add_argument('--revoke-playback-token', action='store_true', help='Disable playback API access')
     parser.add_argument('--bind', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--hosts', nargs='+', default=['localhost:8080', '127.0.0.1:8080'])
@@ -368,6 +400,10 @@ def main():
     parser.add_argument('--dev-http', action='store_true', help='Local development only')
     args = parser.parse_args()
     cfg = load_config(args.config)
+    if args.create_playback_token or args.revoke_playback_token:
+        token = configure_token(cfg["state_dir"], args.create_playback_token)
+        print(token if token else "Playback token revoked.")
+        return
     if args.set_password or args.disable_password:
         if args.set_password and args.disable_password:
             parser.error('Wybierz ustawienie lub wyłączenie hasła.')

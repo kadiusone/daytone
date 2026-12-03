@@ -77,6 +77,8 @@ Use a dedicated Pi. The installer configures MPD and the Spotify receiver, takes
 
 See [LAN panel setup](docs/WEB-ACCESS.md) for the access settings and [screensaver and display settings](docs/SCREENSAVER.md) for configuring the backlight and touch devices.
 
+To control Daytone from Home Assistant, follow the [Home Assistant integration guide](docs/HOME-ASSISTANT.md).
+
 ### Update or restore
 
 Use **Device → App updates** with a signed `.daytone` package after the one-time OTA setup. The package updates application files and retains local station and settings data. The panel offers restoration of the previous saved release. Follow the [OTA setup, signing, and recovery guide](docs/OTA.md).

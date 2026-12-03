@@ -12,13 +12,15 @@ from .core import atomic_json, http_url, read_json
 from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
                           ColorTheme, Preferences, SaverAppearance, TouchscreenLanguage, defaults)
 from .mpd import MPD
+from .playback_api import serve_player
 from .net import PANEL_ENDPOINT_FILE, Weather, fetch, read_panel_url
 from .spotify import Spotify, SpotifyError, web_playback_commands
 from .stations import StationStore, StationConflict, seed_stations
 
 log = logging.getLogger(__name__)
-AUDIO_ACTIONS = frozenset(('station', 'spotify', 'toggle', 'stop', 'next', 'previous', 'volume', 'seek'))
+AUDIO_ACTIONS = frozenset(('station', 'spotify', 'toggle', 'stop', 'next', 'previous', 'volume', 'seek', 'play', 'pause', 'volume_set'))
 TRANSPORT_ACTIONS = frozenset(("toggle", "next", "previous", "volume"))
+PLAYBACK_TRANSPORT_ACTIONS = TRANSPORT_ACTIONS | {"play", "pause", "volume_set"}
 SPOTIFY_COMMANDS = frozenset(("play", "pause", "next", "previous", "volume", "seek"))
 PLAYBACK_FRESH_SECONDS = 15
 EMPTY_SPOTIFY_SAMPLE = dict(playback_progress=None, spotify_commands=frozenset(), spotify_sampled_at=None)
@@ -29,7 +31,7 @@ def transport_allowed(state, action, now):
         sample = state["playback_progress"]
         return (state["source"] == "spotify" and state["api"] and "seek" in state["spotify_commands"]
                 and sample is not None and sample.position(now) is not None)
-    if action not in TRANSPORT_ACTIONS:
+    if action not in PLAYBACK_TRANSPORT_ACTIONS:
         return True
     if state["source"] == "radio":
         return bool(state["stations"])
@@ -38,6 +40,8 @@ def transport_allowed(state, action, now):
         return False
     if action == "toggle":
         action = "pause" if state["state"] == "playing" else "play"
+    if action == "volume_set":
+        action = "volume"
     return action in state["spotify_commands"]
 
 
@@ -261,7 +265,7 @@ class Player:
                         weather={"temperature_2m": 8, "apparent_temperature": 6, "weather_code": 2,
                                  "wind_speed_10m": 11, "fetched_at": time.time()})
             return
-        for target in (self.run, self.resources, self.wifi_resources):
+        for target in (self.run, self.resources, self.wifi_resources, self.serve_integration):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self.threads.append(thread)
@@ -270,6 +274,70 @@ class Player:
         self.stopping.set()
         for thread in self.threads:
             thread.join(timeout=1)
+
+    def serve_integration(self):
+        try:
+            serve_player(self)
+        except OSError as exc:
+            log.warning("Playback API unavailable: %s", type(exc).__name__)
+
+    def integration_status(self):
+        state = self.snapshot()
+        tick = time.monotonic()
+        observed_at = time.time()
+        source = state["source"]
+        radio = source == "radio"
+        sampled = state["spotify_sampled_at"]
+        if not radio and state["api"] and (sampled is None or not 0 <= tick - sampled <= PLAYBACK_FRESH_SECONDS):
+            playback = "idle"
+        else:
+            playback = state["state"] if state["state"] in ("playing", "paused") else "idle"
+        actions = ["stop"] if playback != "idle" else []
+        if radio and state["stations"]:
+            actions.append("play")
+        elif not radio:
+            actions.extend(action for action in ("play", "pause") if transport_allowed(state, action, tick))
+        volume = state["volume"]
+        if type(volume) is int and 0 <= volume <= 100 and transport_allowed(state, "volume", tick):
+            actions.append("volume")
+        sample = state["playback_progress"]
+        position = None
+        if not radio and sample is not None and playback == ("playing" if sample.playing else "paused"):
+            position = sample.position(tick)
+        cover = None
+        cover_url = state["cover_url"]
+        if playback != "idle" and isinstance(cover_url, str) and cover_url:
+            try:
+                cover = http_url(cover_url, https_only=True)
+            except ValueError:
+                pass
+        return dict(source=source, state=playback, station_id=state["station_id"] if radio else None,
+                    title=state["title"] if playback != "idle" else None,
+                    artist=state["artist"] if playback != "idle" else None,
+                    cover_url=cover, volume=volume if "volume" in actions else None,
+                    item_id=sample.item_id if position is not None else None,
+                    position_ms=position, duration_ms=sample.duration_ms if position is not None else None,
+                    position_at=observed_at if position is not None else None, actions=actions,
+                    stations=[{"id": station["id"], "name": station["name"]} for station in state["stations"]])
+
+    def integration_command(self, action, value):
+        state = self.snapshot()
+        if action == "play" and state["source"] == "radio":
+            action, value = "station", state["station_id"] or next(
+                (station["id"] for station in state["stations"]), None)
+        if action == "station":
+            if not any(station["id"] == value for station in state["stations"]):
+                return "unknown_station"
+            if (state["source"] == "radio" and state["station_id"] == value and state["state"] == "playing"
+                    and not state["busy"] and not state["audio_pending"]):
+                return "accepted"
+        if action == "volume":
+            action = "volume_set"
+        if state["source"] == "radio" and action == "pause":
+            return "unsupported"
+        if not transport_allowed(state, action, time.monotonic()):
+            return "unsupported"
+        return "accepted" if self.submit(action, value) else "busy"
 
     def wifi_resources(self):
         from .wifi import read_wifi
@@ -351,11 +419,12 @@ class Player:
                 if retry_station and (value != self.data["station_retry"]
                                       or not any(s["id"] == value for s in self.data["stations"])):
                     return
-                self.data.update(audio_pending=True, quiet_audio_pending=action in ("volume", "seek"))
+                self.data.update(audio_pending=True, quiet_audio_pending=action in ("volume", "volume_set", "seek"))
                 if retry_station:
                     action = "station"
         try:
             self.commands.put_nowait((action, value))
+            return True
         except queue.Full:
             if action == "favorite":
                 self.update(favorite_pending=False, favorite_error="Poczekaj na wykonanie poleceń.")
@@ -445,7 +514,8 @@ class Player:
                 self.source_service("stop")  # Never play radio if Spotify could not be stopped.
                 self.connect_enabled = False
                 self.update(source="radio", station=index, state="stopped", title=station["name"], title_key=None,
-                            artist="Radio internetowe", artist_key="internet_radio", cover_url=station.get("cover", ""))
+                            artist="Radio internetowe", artist_key="internet_radio", cover_url=station.get("cover", ""),
+                            **EMPTY_SPOTIFY_SAMPLE)
                 self.mpd.station(station["url"], state["volume"])
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 self.update(station_play_error="Nie udało się połączyć ze stacją.", station_retry=station["id"])
@@ -505,8 +575,13 @@ class Player:
                 return False
             self.spotify.control("seek", position)
             self.next_api = 0
-        elif action == "volume":
-            volume = max(0, min(100, state["volume"] + value))
+        elif action in ("play", "pause"):
+            self.spotify.control(action)
+            sample = self.frozen_progress(state["playback_progress"]) if action == "pause" else None
+            self.update(state="paused" if action == "pause" else "playing", playback_progress=sample)
+            self.next_api = 0
+        elif action in ("volume", "volume_set"):
+            volume = value if action == "volume_set" else max(0, min(100, state["volume"] + value))
             if state["source"] == "radio":
                 self.mpd.commands(("setvol", volume))
             else:
@@ -615,7 +690,7 @@ class Player:
                     action_blocked = action == "station" or (self.snapshot()["source"] == "radio"
                                                               and action in ("next", "previous", "toggle"))
                 if action and action != "retry_stations" and not action_blocked:
-                    if action not in ("volume", "seek", "favorite"):
+                    if action not in ("volume", "volume_set", "seek", "favorite"):
                         self.update(busy=True)
                     state = self.snapshot()
                     starts_radio = action == "station" or (state["source"] == "radio" and state["stations"]
@@ -624,7 +699,7 @@ class Player:
                         executed = self.execute(action, value)
                     except Exception as exc:
                         log.warning("Player command failed: %s", type(exc).__name__)
-                        if state["source"] == "spotify" and action in TRANSPORT_ACTIONS:
+                        if state["source"] == "spotify" and action in PLAYBACK_TRANSPORT_ACTIONS:
                             self.update(spotify_commands=frozenset())
                         if not (starts_radio and self.snapshot()["station_play_error"]):
                             self.error_action = action

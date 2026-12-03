@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Daytone",
+        "data": {"url": "Daytone panel URL", "token": "Playback token"},
+        "data_description": {"url": "Enter the base address shown on Daytone, including http:// or https:// and the port."}
+      },
+      "reconfigure": {
+        "title": "Update Daytone connection",
+        "data": {"url": "Daytone panel URL", "token": "Playback token"}
+      },
+      "reauth_confirm": {
+        "title": "Enter a new playback token",
+        "data": {"url": "Daytone panel URL", "token": "Playback token"}
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the Daytone playback API.",
+      "invalid_auth": "Daytone rejected the playback token.",
+      "invalid_url": "Enter an HTTP or HTTPS base URL for the Daytone panel."
+    },
+    "abort": {
+      "already_configured": "This Daytone is already connected.",
+      "unique_id_mismatch": "That address and token belong to a different Daytone."
+    }
+  }
+}

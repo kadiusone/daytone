@@ -25,7 +25,7 @@ rollback() {
     exit 1
 }
 trap rollback ERR
-for file in __init__.py app.py net.py player.py soloist.py spotify.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py; do
+for file in __init__.py app.py net.py player.py soloist.py spotify.py stations.py preferences.py station_art.py wifi.py touchscreen_copy.py ota_client.py playback_api.py; do
     install -o root -g root -m 0644 "kadius_clock/$file" "/opt/kadius/kadius_clock/$file.new"
     mv "/opt/kadius/kadius_clock/$file.new" "/opt/kadius/kadius_clock/$file"
 done
