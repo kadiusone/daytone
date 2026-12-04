@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from kadius_clock.photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum
+from kadius_clock.photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum, photo_frame
 
 
 class PhotoAlbumTests(unittest.TestCase):
@@ -40,3 +40,19 @@ class PhotoAlbumTests(unittest.TestCase):
                     album.add(source.getvalue())
             self.assertEqual(set(album.ids()), {kept, cropped})
             self.assertEqual(len(list(album.directory.iterdir())), 3)
+
+    def test_portrait_photo_keeps_edges_with_full_screen_background(self):
+        image = Image.new("RGB", (240, 480), "red")
+        image.paste("blue", (0, 400, 240, 480))
+        source = io.BytesIO()
+        image.save(source, "PNG")
+        with tempfile.TemporaryDirectory() as state:
+            album = PhotoAlbum(state)
+            path = album.path(album.add(source.getvalue()))
+            for protected, size in ((False, (800, 480)), (True, (830, 498))):
+                frame = photo_frame(path, protected)
+                self.assertEqual(frame.size, size)
+                width, height = size
+                self.assertGreater(frame.getpixel((0, 0))[0], 200)
+                self.assertGreater(frame.getpixel((width // 2, 32))[0], 200)
+                self.assertGreater(frame.getpixel((width // 2, height - 32))[2], 200)

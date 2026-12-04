@@ -16,7 +16,7 @@ from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .palettes import DEFAULT_THEME, PALETTES
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
-from .photos import PHOTO_INTERVALS, PhotoAlbum
+from .photos import PHOTO_INTERVALS, PhotoAlbum, photo_frame
 from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
 from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
 from .station_art import LogoCache, MAX_LOGOS
@@ -112,6 +112,8 @@ class UI:
         self.photo_album = None if player.demo else PhotoAlbum(cfg["state_dir"])
         self.photo_key = None
         self.photo_surface = None
+        self.photo_caption = pygame.Surface((768, 72), pygame.SRCALPHA)
+        pygame.draw.rect(self.photo_caption, (6, 12, 16, 184), self.photo_caption.get_rect(), border_radius=12)
         self.saver_active = False
         self.screen_blank = False
         self.passive_since = None
@@ -573,31 +575,30 @@ class UI:
 
         elapsed = max(0, tick - self.passive_since)
         photo_id = ids[int(elapsed // self.preferences_document["photo_interval"]) % len(ids)]
-        width, height = (640, 384) if protected else self.canvas.get_size()
-        playing = state["state"] == "playing"
-        photo_height = height - 76 if playing else height
-        key = (photo_id, width, photo_height)
+        key = (photo_id, protected)
         if key != self.photo_key:
             self.photo_key = key
             try:
-                image = self.pg.image.load(str(self.photo_album.path(photo_id))).convert()
-                size = image.get_rect().fit((0, 0, width, photo_height)).size
-                self.photo_surface = self.pg.transform.smoothscale(image, size)
+                frame = photo_frame(self.photo_album.path(photo_id), protected)
+                self.photo_surface = self.pg.image.fromstring(frame.tobytes(), frame.size, "RGB").convert()
             except (OSError, self.pg.error):
                 self.photo_surface = None
         if self.photo_surface is None:
             return False
 
-        x, y = self.saver_position((width, height), tick, protected)
-        self.canvas.blit(self.photo_surface, self.photo_surface.get_rect(
-            center=(x + width // 2, y + photo_height // 2)))
-        if playing:
-            self.pg.draw.rect(self.canvas, self.palette.surface, (x, y + photo_height, width, 76))
+        width, height = self.canvas.get_size()
+        # The protected bitmap extends past the screen so an 8 px shift cannot show a black edge.
+        x, y = self.saver_position((width - 64, height - 64), tick, protected)
+        dx, dy = x - 32, y - 32
+        self.canvas.blit(self.photo_surface, self.photo_surface.get_rect(center=(width // 2 + dx, height // 2 + dy)))
+        if state["state"] == "playing":
+            left, top = 16 + dx, height - 84 + dy
+            self.canvas.blit(self.photo_caption, (left, top))
             title, artist = self.track_text(state)
             source = state["source"].upper()
-            self.text(title, (x + 16, y + photo_height + 8), 24, width=width - 32)
-            self.text(" · ".join(filter(None, (source, artist))), (x + 16, y + photo_height + 42), 18,
-                      self.palette.muted, width - 32)
+            self.text(title, (left + 16, top + 8), 24, width=width - 64)
+            self.text(" · ".join(filter(None, (source, artist))), (left + 16, top + 40), 18,
+                      width=width - 64)
         return True
 
     def render_saver(self, state, now, tick, protected):

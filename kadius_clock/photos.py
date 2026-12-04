@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 16_000_000
@@ -15,6 +15,21 @@ MAX_PHOTOS = 50
 PHOTO_SIZE = (800, 480)
 PHOTO_INTERVALS = (15, 30, 60)
 LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
+
+
+def photo_frame(path, protected):
+    width, height = PHOTO_SIZE
+    size = (width + 30, height + 18) if protected else PHOTO_SIZE
+    with Image.open(path, formats=("JPEG",)) as image:
+        if image.width * height == image.height * width:
+            return image.resize(size, LANCZOS)
+        # Extend the edges with the same photo while keeping the original composition visible.
+        backdrop = ImageOps.fit(image, (160, 96), LANCZOS).filter(ImageFilter.GaussianBlur(10))
+        frame = backdrop.resize(size, LANCZOS)
+        max_size = (width - 16, height - 16) if protected else PHOTO_SIZE
+        inset = ImageOps.contain(image, max_size, LANCZOS)
+        frame.paste(inset, ((frame.width - inset.width) // 2, (frame.height - inset.height) // 2))
+        return frame
 
 
 class InvalidPhoto(ValueError):

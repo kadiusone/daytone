@@ -177,16 +177,26 @@ class ScreensaverTests(unittest.TestCase):
             self.render(191)
             self.assertEqual(self.ui.photo_key[0], second)
 
+            # Keep the same photo and position as playback starts.
+            self.render(192, NIGHT)
+            photo = self.ui.photo_surface
+            bottom_pixel = self.ui.canvas.get_at((680, 438))[:3]
             self.player.update(state='playing', source='radio', title='Live title', artist='Live artist')
             with patch.object(self.ui, 'text', wraps=self.ui.text) as labels:
-                self.render(1100, NIGHT)
+                self.render(192, NIGHT)
                 self.assertIn('Live title', [call.args[0] for call in labels.call_args_list])
                 self.assertIn('RADIO · Live artist', [call.args[0] for call in labels.call_args_list])
             self.assertTrue(self.ui.night)
             self.assertFalse(self.ui.screen_blank)
-            bounds = self.bounds()
-            self.assertTrue(self.ui.pg.Rect(24, 24, 752, 432).contains(
-                self.ui.pg.Rect(bounds[0], bounds[1], bounds[2]-bounds[0], bounds[3]-bounds[1])))
+            self.assertEqual(self.bounds(), (0, 0, 800, 480))
+            self.assertIs(self.ui.photo_surface, photo)
+            blended = self.ui.canvas.get_at((680, 438))[:3]
+            channel = bottom_pixel.index(max(bottom_pixel))
+            self.assertGreater(blended[channel], 0)
+            self.assertLess(blended[channel], bottom_pixel[channel])
+            for tick in range(252, 792, 60):
+                self.render(tick, NIGHT)
+                self.assertEqual(self.bounds(), (0, 0, 800, 480))
 
             self.player.update(source='spotify', title='Next track', artist='New artist')
             with patch.object(self.ui, 'text', wraps=self.ui.text) as labels:
