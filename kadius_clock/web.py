@@ -332,12 +332,18 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             raise http_problem(web.HTTPConflict, 'photo_busy', 'Trwa dodawanie zdjęcia. Spróbuj ponownie.')
         if request.content_length is not None and request.content_length > MAX_BYTES:
             raise photo_too_large(request.content_length)
+        async def receive_photo():
+            data = bytearray()
+            async for chunk in request.content.iter_chunked(64 * 1024):
+                size = len(data) + len(chunk)
+                if size > MAX_BYTES:
+                    raise photo_too_large(size)
+                data.extend(chunk)
+            return data
+
         async with photo_gate:
             try:
-                # The read limit is exclusive. Accept exactly MAX_BYTES, including streamed uploads.
-                data = await asyncio.wait_for(request.clone(client_max_size=MAX_BYTES + 1).read(), timeout=30)
-            except web.HTTPRequestEntityTooLarge:
-                raise photo_too_large(MAX_BYTES + 1)
+                data = await asyncio.wait_for(receive_photo(), timeout=30)
             except asyncio.TimeoutError:
                 raise http_problem(web.HTTPRequestTimeout, 'photo_timeout', 'Przesyłanie zdjęcia trwało zbyt długo.')
             try:
