@@ -92,6 +92,12 @@ const englishCopy={
  "Brak poprzedniej wersji do przywrócenia.": "There is no previous release to restore.",
 };
 const englishErrors={
+ photo_too_large:'The photo must be 8 MiB or smaller.',
+ photo_invalid:'Choose a valid JPEG or PNG of up to 16 megapixels.',
+ photo_album_full:'The album holds 50 photos. Remove one to add another.',
+ photo_busy:'A photo is being added. Try again.',
+ photo_timeout:'The photo upload took too long.',
+ photo_missing:'This photo is no longer in the album.',
  "host_forbidden": "This device address is not allowed.",
  "https_required": "HTTPS is required.",
  "origin_forbidden": "This request origin is not allowed.",
@@ -172,8 +178,9 @@ let ota={available:false,busy:false}, otaSending=false;
 let access={}, panelPasswordRequired=true, stationSaving=false;
 let saverAppearance;
 async function api(path,method='GET',body,retry=true,signal){
- const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(csrf)headers['X-CSRF-Token']=csrf;
- const response=await fetch(path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',signal});
+ const binary=body instanceof Blob;
+ const headers={};if(body!==undefined)headers['Content-Type']=binary?'application/octet-stream':'application/json';if(csrf)headers['X-CSRF-Token']=csrf;
+ const response=await fetch(path,{method,headers,body:binary||body===undefined?body:JSON.stringify(body),credentials:'same-origin',signal});
  const value=await response.json();
  if(!response.ok){if(response.status===401&&path!=='/api/login'){if(!panelPasswordRequired&&retry&&path!=='/api/session'){const fresh=await api('/api/session','GET',undefined,true,signal);csrf=fresh.csrf;panelPasswordRequired=fresh.password_required;return api(path,method,body,false,signal);}showLogin();}const error=new Error(value.error);error.copy=apiMessage(value);error.status=response.status;throw error;}return value;
 }
@@ -181,7 +188,7 @@ function notice(message){writeCopy($('#notice'),message);$('#notice').hidden=fal
 function showLogin(){csrf='';$('#login').hidden=false;$('#panel').hidden=true;for(const d of document.querySelectorAll('dialog[open]'))d.close();}
 async function openPanel(){
  $('#login').hidden=true;$('#panel').hidden=false;
- try{await Promise.all([loadStations(),loadSettings(),loadSaverAppearance(),loadTouchscreenLanguage(),loadColorTheme(),loadStatus(),loadOta(),loadAccess()]);}catch(error){notice(failureCopy(error));}
+ try{await Promise.all([loadStations(),loadSettings(),loadPhotos(),loadSaverAppearance(),loadTouchscreenLanguage(),loadColorTheme(),loadStatus(),loadOta(),loadAccess()]);}catch(error){notice(failureCopy(error));}
 }
 async function loadStations(){stations=await api('/api/stations');renderStations();}
 function renderStations(){
@@ -309,7 +316,7 @@ async function toggleFavorite(station){
   if(row)row.querySelector('[aria-pressed]').focus();else $('#add').focus();
  }
 }
-async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');}
+async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode','photo_interval','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');}
 const playbackCopy={
  spotify_select:'Select Daytone in Spotify',
  radio_select:'Choose a station',
@@ -345,8 +352,8 @@ settingsForm.onsubmit=async event=>{
   saver_enabled:fields.saver_enabled.checked,
   protection_enabled:fields.protection_enabled.checked,
  };
- for(const key of ['station_layout','night_start','night_end','night_mode'])body[key]=fields[key].value;
- for(const key of ['blank_after_minutes','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent'])body[key]=Number(fields[key].value);
+ for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode'])body[key]=fields[key].value;
+ for(const key of ['blank_after_minutes','photo_interval','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent'])body[key]=Number(fields[key].value);
  settingsSave.disabled=settingsReload.disabled=true;
  try{
   preferences=await api('/api/settings','PUT',body);
@@ -407,8 +414,66 @@ $('#saver-appearance-form').onsubmit=async event=>{
  }catch(failure){writeCopy(error,failureCopy(failure));}
  finally{button.disabled=false;}
 };
-function saverProtectionFields(){$('#settings-form').elements.blank_after_minutes.disabled=!$('#settings-form').elements.protection_enabled.checked;}
+async function loadPhotos(){
+ const {ids}=await api('/api/photos');
+ const list=$('#photo-list');
+ list.replaceChildren(...ids.map((id,index)=>{
+  const item=document.createElement('li');
+  const image=document.createElement('img');
+  const remove=document.createElement('button');
+  const number=index+1;
+  image.src=`/api/photos/${id}`;
+  image.loading='lazy';
+  writeCopy(image,[`Zdjęcie ${number}`,`Photo ${number}`],'alt');
+  remove.type='button';
+  remove.className='quiet';
+  writeCopy(remove,['Usuń','Remove']);
+  writeCopy(remove,[`Usuń zdjęcie ${number}`,`Remove photo ${number}`],'aria-label');
+  remove.onclick=()=>changePhoto(remove,async()=>{
+   if(!window.confirm(pick([`Usunąć zdjęcie ${number} z albumu?`,`Remove photo ${number} from the album?`])))return;
+   await api(`/api/photos/${id}`,'DELETE',{confirm:id});
+   await loadPhotos();
+  });
+  item.append(image,remove);
+  return item;
+ }));
+ writeCopy($('#album-status'),ids.length?[`${ids.length} / 50`,`${ids.length} / 50`]:['Album jest pusty.','The album is empty.']);
+}
+
+let photoBusy=false;
+async function changePhoto(button,action){
+ if(photoBusy)return;
+ photoBusy=true;
+ button.disabled=true;
+ const errorBox=$('#photo-error');
+ writeCopy(errorBox,'');
+ try{await action();}
+ catch(error){writeCopy(errorBox,failureCopy(error));}
+ finally{photoBusy=false;button.disabled=false;}
+}
+
+$('#photo-form').onsubmit=event=>{
+ event.preventDefault();
+ const form=event.currentTarget;
+ changePhoto(event.submitter,async()=>{
+  const file=form.elements.photo.files[0];
+  if(!file?.size||file.size>8*1024*1024){
+   writeCopy($('#photo-error'),['Wybierz zdjęcie do 8 MiB.','Choose a photo up to 8 MiB.']);
+   return;
+  }
+  await api(`/api/photos?fit=${form.elements.fit.value}`,'POST',file);
+  form.elements.photo.value='';
+  await loadPhotos();
+ });
+};
+
+function saverProtectionFields(){
+ const fields=$('#settings-form').elements;
+ fields.blank_after_minutes.disabled=!fields.protection_enabled.checked;
+ fields.photo_interval.disabled=fields.saver_mode.value!=='photos';
+}
 $('#settings-form').elements.protection_enabled.onchange=saverProtectionFields;
+$('#settings-form').elements.saver_mode.onchange=saverProtectionFields;
 settingsReload.onclick=async()=>{
  settingsSave.disabled=settingsReload.disabled=true;
  try{

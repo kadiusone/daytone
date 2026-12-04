@@ -39,9 +39,18 @@
   </div>
   <div class="display-settings-section">
     <h3 data-en="All-day screensaver">Wygaszacz przez całą dobę</h3>
-    <label class="switch-row"><span><span data-en="Enable screensaver after inactivity">Wygaszacz po bezczynności</span><small data-en="Shows the clock when idle and artwork during playback. Tap once to reveal the controls.">Gdy nic nie gra — zegar. Podczas muzyki — okładka. Pierwszy dotyk odsłania sterowanie.</small></span><input name="saver_enabled" type="checkbox" role="switch"></label>
+    <label class="switch-row"><span><span data-en="Enable screensaver after inactivity">Wygaszacz po bezczynności</span><small data-en="Tap once to reveal the controls.">Pierwszy dotyk odsłania sterowanie.</small></span><input name="saver_enabled" type="checkbox" role="switch"></label>
     <label for="saver_seconds" data-en="Inactivity timeout">Czas bez dotyku</label>
     <select name="saver_seconds" id="saver_seconds"><option value="30" data-en="30 seconds">30 sekund</option><option value="60" data-en="1 minute">1 minuta</option><option value="120" data-en="2 minutes">2 minuty</option><option value="300" data-en="5 minutes">5 minut</option></select>
+    <label for="saver_mode" data-en="Screensaver view">Widok wygaszacza</label>
+    <select name="saver_mode" id="saver_mode">
+      <option value="media" data-en="Clock or artwork">Zegar lub okładka</option>
+      <option value="photos" data-en="Photos">Zdjęcia</option>
+    </select>
+    <label for="photo_interval" data-en="Photo interval">Zmiana zdjęcia</label>
+    <select name="photo_interval" id="photo_interval">
+      <option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option>
+    </select>
   </div>
   <div class="display-settings-section">
     <h3 data-en="Screensaver brightness">Jasność wygaszacza</h3>
@@ -50,10 +59,10 @@
   </div>
   <div class="display-settings-section">
     <h3 data-en="Display protection">Ochrona wyświetlacza</h3>
-    <label class="switch-row"><span><span data-en="Shift the image">Przesuwaj obraz</span><small data-en="The clock and artwork move every minute. This also applies in night mode.">Zegar i kompozycja z okładką zmieniają miejsce co minutę. Dotyczy także widoku nocnego.</small></span><input name="protection_enabled" type="checkbox" role="switch"></label>
+    <label class="switch-row"><span><span data-en="Shift the image">Przesuwaj obraz</span><small data-en="The screensaver image moves every minute. This also applies in night mode.">Obraz wygaszacza zmienia miejsce co minutę. Dotyczy także widoku nocnego.</small></span><input name="protection_enabled" type="checkbox" role="switch"></label>
     <label for="blank_after_minutes" data-en="Turn off the screen when playback is idle">Całkowite wygaszenie bez odtwarzania</label>
-    <select id="blank_after_minutes" name="blank_after_minutes"><option value="0" data-en="Never · keep the clock visible">Nigdy — zegar pozostaje widoczny</option><option value="15" data-en="After 15 minutes">Po 15 minutach</option><option value="30" data-en="After 30 minutes">Po 30 minutach</option><option value="60" data-en="After 1 hour">Po godzinie</option><option value="120" data-en="After 2 hours">Po 2 godzinach</option></select>
-    <p class="footnote" data-en="With protection enabled, the screen turns off only while playback is idle. Artwork stays visible during playback. Tap to wake the screen. This reduces the risk of image retention, but burn-in is still possible.">Przy włączonej ochronie obraz i podświetlenie wygasną tylko wtedy, gdy nic nie gra. Podczas odtwarzania pozostaje widoczna okładka. Dotyk budzi ekran. Ochrona ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia.</p>
+    <select id="blank_after_minutes" name="blank_after_minutes"><option value="0" data-en="Never · keep the screensaver visible">Nigdy — wygaszacz pozostaje widoczny</option><option value="15" data-en="After 15 minutes">Po 15 minutach</option><option value="30" data-en="After 30 minutes">Po 30 minutach</option><option value="60" data-en="After 1 hour">Po godzinie</option><option value="120" data-en="After 2 hours">Po 2 godzinach</option></select>
+    <p class="footnote" data-en="With protection enabled, the screen turns off only while playback is idle. Tap to wake the screen. This reduces the risk of image retention, but burn-in is still possible.">Przy włączonej ochronie obraz i podświetlenie wygasną tylko wtedy, gdy nic nie gra. Dotyk budzi ekran. Ochrona ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia.</p>
   </div>
   <div class="display-settings-section">
     <h3 data-en="Brightness while using the screen">Jasność podczas obsługi</h3>
@@ -65,7 +74,7 @@
     <label for="night_mode" data-en="Night mode">Tryb nocny</label>
     <select name="night_mode" id="night_mode"><option value="auto" data-en="Follow schedule">Według harmonogramu</option><option value="on" data-en="Always on">Zawsze włączony</option><option value="off" data-en="Off">Wyłączony</option></select>
     <div class="time-pair"><label><span data-en="From">Od</span><input type="time" name="night_start" required></label><label><span data-en="To">Do</span><input type="time" name="night_end" required></label></div>
-    <p class="footnote" data-en="At night the screen dims to the selected level. It shows artwork during playback and the clock while idle. Matching start and end times disable the schedule.">Nocą podświetlenie przygasa do wybranego poziomu. Podczas muzyki zobaczysz okładkę. Bez odtwarzania — spokojny zegar. Jednakowe godziny wyłączają harmonogram.</p>
+    <p class="footnote" data-en="At night the screen dims to the selected level. It uses the selected screensaver view. Matching start and end times disable the schedule.">Nocą podświetlenie przygasa do wybranego poziomu. Wyświetla wybrany widok wygaszacza. Jednakowe godziny wyłączają harmonogram.</p>
   </div>
   <p id="settings-error" class="error" role="alert"></p>
   <div class="form-actions">
@@ -73,6 +82,23 @@
     <button id="settings-reload" type="button" class="quiet" data-en="Load saved settings">Wczytaj zapisane</button>
   </div>
 </form>
+<section class="settings-card" aria-labelledby="photo-album-heading">
+  <h2 id="photo-album-heading" data-en="Screensaver album">Album wygaszacza</h2>
+  <form id="photo-form">
+    <label for="photo-file" data-en="Photo (JPEG or PNG)">Zdjęcie (JPEG lub PNG)</label>
+    <input id="photo-file" name="photo" type="file" accept="image/jpeg,image/png" required>
+    <label for="photo-fit" data-en="Fit to screen">Dopasowanie do ekranu</label>
+    <select id="photo-fit" name="fit">
+      <option value="contain" data-en="Keep the whole photo">Zachowaj całe zdjęcie</option>
+      <option value="cover" data-en="Fill the screen (center crop)">Wypełnij ekran (przytnij od środka)</option>
+    </select>
+    <p class="footnote" data-en="Up to 8 MiB and 16 megapixels per file. The album holds 50 photos.">Do 8 MiB i 16 megapikseli na plik. Album mieści 50 zdjęć.</p>
+    <div class="form-actions"><button class="primary" type="submit" data-en="Add photo">Dodaj zdjęcie</button></div>
+  </form>
+  <p id="photo-error" class="error" role="alert"></p>
+  <p id="album-status" class="footnote" role="status"></p>
+  <ul id="photo-list" class="photo-list"></ul>
+</section>
 <form id="saver-appearance-form" class="settings-card" aria-labelledby="saver-appearance-heading">
   <h2 id="saver-appearance-heading" data-en="Screensaver clock">Zegar wygaszacza</h2>
   <label for="clock-style" data-en="Clock style">Styl zegara</label>

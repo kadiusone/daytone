@@ -16,6 +16,7 @@ from pathlib import Path
 from aiohttp import web
 from .core import atomic_json, load_config, read_json
 from .net import PANEL_ENDPOINT_FILE, lan_panel_authority
+from .photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum
 from .playback_api import API_PREFIX, authorized_device, configure_token, player_request, valid_command
 from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
                           ColorTheme, Preferences, PreferencesConflict, SaverAppearance, TouchscreenLanguage)
@@ -59,6 +60,8 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     sessions, attempts = {}, {}
     login_gate = asyncio.Semaphore(2)
     upload_gate = asyncio.Semaphore(1)
+    photo_gate = asyncio.Semaphore(1)
+    photos = PhotoAlbum(state_dir)
     catalog_gate = asyncio.Semaphore(2)
     stations = StationStore(state_dir / 'stations.json', cfg['stations'])
     preferences = Preferences(state_dir / DISPLAY_FILE, cfg, legacy_path=state_dir / 'display.json')
@@ -80,7 +83,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             if request.method not in ('GET', 'HEAD'):
                 if request.headers.get('Origin') != f'{request.scheme}://{request.host}':
                     raise http_problem(web.HTTPForbidden, 'origin_forbidden', 'Niedozwolone źródło żądania')
-                expected_type = ('application/octet-stream' if request.path == '/api/ota/install'
+                expected_type = ('application/octet-stream' if request.path in ('/api/ota/install', '/api/photos')
                                  and request.method == 'POST' else 'application/json')
                 if request.content_type != expected_type:
                     raise web.HTTPUnsupportedMediaType()
@@ -310,6 +313,55 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             return error_response(409, outcome, "The player cannot accept this command now")
         return web.json_response({"accepted": True}, status=202)
 
+    async def photo_list(request):
+        return web.json_response({'ids': await asyncio.to_thread(photos.ids)})
+
+    def photo_too_large(size):
+        error = web.HTTPRequestEntityTooLarge(max_size=MAX_BYTES, actual_size=size,
+                                             text='Zdjęcie może mieć maksymalnie 8 MiB.')
+        error.daytone_code = 'photo_too_large'
+        return error
+
+    async def photo_upload(request):
+        if request.headers.get('Content-Encoding', 'identity').lower() != 'identity':
+            raise web.HTTPUnsupportedMediaType()
+        crop = request.query.get('fit', 'contain')
+        if crop not in ('contain', 'cover'):
+            raise ValueError('fit')
+        if photo_gate.locked():
+            raise http_problem(web.HTTPConflict, 'photo_busy', 'Trwa dodawanie zdjęcia. Spróbuj ponownie.')
+        if request.content_length is not None and request.content_length > MAX_BYTES:
+            raise photo_too_large(request.content_length)
+        async with photo_gate:
+            try:
+                # The read limit is exclusive. Accept exactly MAX_BYTES, including streamed uploads.
+                data = await asyncio.wait_for(request.clone(client_max_size=MAX_BYTES + 1).read(), timeout=30)
+            except web.HTTPRequestEntityTooLarge:
+                raise photo_too_large(MAX_BYTES + 1)
+            except asyncio.TimeoutError:
+                raise http_problem(web.HTTPRequestTimeout, 'photo_timeout', 'Przesyłanie zdjęcia trwało zbyt długo.')
+            try:
+                photo_id = await asyncio.to_thread(photos.add, data, crop == 'cover')
+            except InvalidPhoto:
+                raise http_problem(web.HTTPBadRequest, 'photo_invalid', 'Wybierz poprawny JPEG lub PNG do 16 megapikseli.')
+            except AlbumFull:
+                raise http_problem(web.HTTPConflict, 'photo_album_full', 'Album mieści 50 zdjęć. Usuń jedno, aby dodać kolejne.')
+        return web.json_response({'id': photo_id}, status=201)
+
+    async def photo_item(request):
+        photo_id = request.match_info['id']
+        try:
+            path = photos.path(photo_id)
+            if request.method == 'DELETE':
+                if await body(request) != {'confirm': photo_id}:
+                    raise ValueError('confirmation')
+                await asyncio.to_thread(path.unlink)
+                return web.json_response({'ok': True})
+            data = await asyncio.to_thread(path.read_bytes)
+        except FileNotFoundError:
+            raise http_problem(web.HTTPNotFound, 'photo_missing', 'Tego zdjęcia nie ma już w albumie.')
+        return web.Response(body=data, content_type='image/jpeg')
+
     async def ota_status(request):
         try:
             result = await asyncio.to_thread(ota_client.request, 'status')
@@ -355,6 +407,8 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     web.get('/api/station-search', station_search),
                     web.put('/api/stations/order', station_order),
                     web.patch('/api/stations/{id}', station_change), web.delete('/api/stations/{id}', station_change),
+                    web.get('/api/photos', photo_list), web.post('/api/photos', photo_upload),
+                    web.get('/api/photos/{id}', photo_item), web.delete('/api/photos/{id}', photo_item),
                     web.get('/api/saver-appearance', saver_appearance), web.put('/api/saver-appearance', saver_appearance),
                     web.get('/api/color-theme', color_theme), web.put('/api/color-theme', color_theme),
                     web.get('/api/touchscreen-language', touchscreen_language),

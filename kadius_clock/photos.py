@@ -1,0 +1,79 @@
+"""Local album of display-sized JPEGs shared by the panel and touchscreen."""
+import fcntl
+import io
+import os
+import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
+
+from PIL import Image, ImageOps
+
+MAX_BYTES = 8 * 1024 * 1024
+MAX_PIXELS = 16_000_000
+MAX_PHOTOS = 50
+PHOTO_SIZE = (800, 480)
+PHOTO_INTERVALS = (15, 30, 60)
+LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
+
+
+class InvalidPhoto(ValueError):
+    pass
+
+
+class AlbumFull(ValueError):
+    pass
+
+
+class PhotoAlbum:
+    def __init__(self, state_dir):
+        self.directory = Path(state_dir) / "photos"
+
+    def path(self, photo_id):
+        if not re.fullmatch(r"[a-f0-9]{32}", photo_id):
+            raise FileNotFoundError(photo_id)
+        return self.directory / f"{photo_id}.jpg"
+
+    def ids(self):
+        return sorted(path.stem for path in self.directory.glob("*.jpg")
+                      if re.fullmatch(r"[a-f0-9]{32}", path.stem))
+
+    def add(self, data, crop=False):
+        if not 0 < len(data) <= MAX_BYTES:
+            raise InvalidPhoto("Invalid file size")
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.directory / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if len(self.ids()) >= MAX_PHOTOS:
+                raise AlbumFull()
+            try:
+                with Image.open(io.BytesIO(data), formats=("JPEG", "PNG")) as source:
+                    if source.width * source.height > MAX_PIXELS or getattr(source, "is_animated", False):
+                        raise InvalidPhoto("Invalid dimensions or animated photo")
+                    image = ImageOps.exif_transpose(source)
+                    # Palette modes must be converted before high-quality resampling.
+                    transparent = "A" in image.getbands() or "transparency" in image.info
+                    image = image.convert("RGBA" if transparent else "RGB")
+                    if crop:
+                        image = ImageOps.fit(image, PHOTO_SIZE, LANCZOS)
+                    else:
+                        image.thumbnail(PHOTO_SIZE, LANCZOS)
+                    if transparent:
+                        background = Image.new("RGB", image.size)
+                        background.paste(image, mask=image.getchannel("A"))
+                        image = background
+                    image.info.clear()
+            except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+                raise InvalidPhoto("Cannot decode photo") from exc
+
+            photo_id = uuid4().hex
+            temporary = None
+            try:
+                with NamedTemporaryFile(dir=self.directory, delete=False) as stream:
+                    temporary = Path(stream.name)
+                    image.save(stream, format="JPEG", quality=88)
+                os.replace(temporary, self.path(photo_id))
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+        return photo_id

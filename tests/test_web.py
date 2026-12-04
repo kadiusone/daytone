@@ -33,6 +33,42 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         self.temp.cleanup()
 
+    async def test_photo_album_requires_session_and_csrf_and_limits_streamed_uploads(self):
+        import io
+        from PIL import Image
+        from kadius_clock.photos import MAX_BYTES
+
+        path = '/api/photos'
+        self.assertEqual((await self.client.get(path, headers=self.headers)).status, 401)
+        await self.login()
+        jpeg = io.BytesIO()
+        Image.new('RGB', (32, 24), 'blue').save(jpeg, 'PNG')
+        headers = dict(self.headers, **{'Content-Type': 'application/octet-stream'})
+        self.assertEqual((await self.client.post(path, data=jpeg.getvalue(),
+                         headers=dict(headers, **{'X-CSRF-Token': 'wrong'}))).status, 403)
+
+        async def oversized_stream():
+            for _ in range(MAX_BYTES // (64 * 1024)):
+                yield bytes(64 * 1024)
+            yield b'x'
+
+        for data in (io.BytesIO(bytes(MAX_BYTES + 1)), oversized_stream()):
+            response = await self.client.post(path, data=data, headers=headers)
+            self.assertEqual(response.status, 413, await response.text())
+            self.assertEqual((await response.json())['code'], 'photo_too_large')
+
+        response = await self.client.post(path, data=jpeg.getvalue(), headers=headers)
+        self.assertEqual(response.status, 201, await response.text())
+        photo_id = (await response.json())['id']
+        self.assertEqual(await (await self.client.get(path, headers=self.headers)).json(), {'ids': [photo_id]})
+        item = f'{path}/{photo_id}'
+        response = await self.client.get(item, headers=self.headers)
+        self.assertEqual(response.content_type, 'image/jpeg')
+        self.assertEqual(Image.open(io.BytesIO(await response.read())).size, (32, 24))
+        self.assertEqual((await self.client.delete(item, json={'confirm': 'other'}, headers=self.headers)).status, 400)
+        self.assertEqual((await self.client.delete(item, json={'confirm': photo_id}, headers=self.headers)).status, 200)
+        self.assertEqual((await self.client.get(item, headers=self.headers)).status, 404)
+
     async def test_touchscreen_panel_endpoint_lifecycle(self):
         path = Path(self.temp.name) / PANEL_ENDPOINT_FILE
         endpoint = dict(host='192.168.1.64', port=8088, secure=True, pid=os.getpid())

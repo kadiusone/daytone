@@ -16,6 +16,7 @@ from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .palettes import DEFAULT_THEME, PALETTES
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
+from .photos import PHOTO_INTERVALS, PhotoAlbum
 from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
 from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
 from .station_art import LogoCache, MAX_LOGOS
@@ -108,6 +109,9 @@ class UI:
         self.settings_error = ""
         self.settings_retry = False
         self.settings_conflict = False
+        self.photo_album = None if player.demo else PhotoAlbum(cfg["state_dir"])
+        self.photo_key = None
+        self.photo_surface = None
         self.saver_active = False
         self.screen_blank = False
         self.passive_since = None
@@ -456,17 +460,25 @@ class UI:
             self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
                         selected=page == self.settings_page)
         if self.settings_page == 0:
-            self.text(self.tr("Wygaszacz: zegar lub okładka"), (28, 104), 24, self.palette.text, 540)
+            self.text(self.tr("Wygaszacz"), (28, 102), 24)
             enabled = self.settings_draft["saver_enabled"]
-            self.button((588, 92, 184, 48), "Włączony" if enabled else "Wyłączony",
+            self.button((588, 88, 184, 48), "Włączony" if enabled else "Wyłączony",
                         "saver_enabled", selected=enabled)
-            self.text(self.tr("Po bezczynności"), (28, 166), 18, self.palette.muted)
+            self.text(self.tr("Po bezczynności"), (28, 158), 18, self.palette.muted)
             for index, seconds in enumerate(SAVER_TIMEOUTS):
                 label = f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
-                self.button((28 + index * 190, 196, 174, 56), label, "saver_seconds", seconds,
+                self.button((260 + index * 129, 144, 125, 48), label, "saver_seconds", seconds,
                             selected=seconds == self.settings_draft["saver_seconds"], enabled=enabled)
-            brightness = (("day_percent", "Jasność obsługi w dzień", 266),
-                          ("night_percent", "Jasność obsługi w nocy", 326))
+            self.text(self.tr("Widok wygaszacza"), (28, 214), 18, self.palette.muted)
+            photos = self.settings_draft["saver_mode"] == "photos"
+            self.button((260, 200, 254, 48), "Zegar lub okładka", "saver_mode", "media", selected=not photos)
+            self.button((518, 200, 254, 48), "Zdjęcia", "saver_mode", "photos", selected=photos)
+            self.text(self.tr("Zmiana zdjęcia"), (28, 270), 18, self.palette.muted)
+            for index, seconds in enumerate(PHOTO_INTERVALS):
+                self.button((260 + index * 172, 256, 168, 48), f"{seconds} s", "photo_interval", seconds,
+                            selected=photos and seconds == self.settings_draft["photo_interval"], enabled=photos)
+            brightness = (("day_percent", "Jasność obsługi w dzień", 312),
+                          ("night_percent", "Jasność obsługi w nocy", 362))
         elif self.settings_page == 1:
             self.text(self.tr("Jasność wygaszacza"), (28, 104), 24)
             brightness = (("saver_day_percent", "W dzień", 166),
@@ -485,7 +497,7 @@ class UI:
                 self.button((28 + index * 150, 220, 144, 52), "Nigdy" if not minutes else f"{minutes} min",
                             "blank_after_minutes", minutes, selected=minutes == self.settings_draft["blank_after_minutes"],
                             enabled=enabled)
-            self.wrapped_text(self.tr("Przesuwa zegar i okładkę co minutę. Podczas muzyki pozostaje okładka; pełne wygaszenie dotyczy pauzy/stopu. Dotyk budzi ekran."),
+            self.wrapped_text(self.tr("Przesuwa obraz co minutę. Ekran może zgasnąć podczas pauzy lub po zatrzymaniu. Dotyk budzi ekran."),
                               (28, 300), 18, 744, self.palette.muted)
             self.text(self.tr("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia."), (28, 362), 16, self.palette.muted, 744)
         else:
@@ -514,7 +526,7 @@ class UI:
         if self.settings_draft != self.settings_saved:
             self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, self.palette.warning)
         if self.brightness_preview:
-            self.text(self.tr("Tymczasowy podgląd · 5 s"), (28, 388), 16, self.palette.accent)
+            self.text(self.tr("Tymczasowy podgląd · 5 s"), (284, 67), 16, self.palette.accent)
         error = self.settings_error or self.preview_error or preferences_error
         if error:
             self.status_panel((214, 414, 372, 56), error, self.palette.error)
@@ -553,7 +565,45 @@ class UI:
                 x += 84
         return surface
 
+    def render_photo(self, state, tick, protected):
+        ids = self.photo_album.ids()
+        if not ids:
+            self.photo_key = self.photo_surface = None
+            return False
+
+        elapsed = max(0, tick - self.passive_since)
+        photo_id = ids[int(elapsed // self.preferences_document["photo_interval"]) % len(ids)]
+        width, height = (640, 384) if protected else self.canvas.get_size()
+        playing = state["state"] == "playing"
+        photo_height = height - 76 if playing else height
+        key = (photo_id, width, photo_height)
+        if key != self.photo_key:
+            self.photo_key = key
+            try:
+                image = self.pg.image.load(str(self.photo_album.path(photo_id))).convert()
+                size = image.get_rect().fit((0, 0, width, photo_height)).size
+                self.photo_surface = self.pg.transform.smoothscale(image, size)
+            except (OSError, self.pg.error):
+                self.photo_surface = None
+        if self.photo_surface is None:
+            return False
+
+        x, y = self.saver_position((width, height), tick, protected)
+        self.canvas.blit(self.photo_surface, self.photo_surface.get_rect(
+            center=(x + width // 2, y + photo_height // 2)))
+        if playing:
+            self.pg.draw.rect(self.canvas, self.palette.surface, (x, y + photo_height, width, 76))
+            title, artist = self.track_text(state)
+            source = state["source"].upper()
+            self.text(title, (x + 16, y + photo_height + 8), 24, width=width - 32)
+            self.text(" · ".join(filter(None, (source, artist))), (x + 16, y + photo_height + 42), 18,
+                      self.palette.muted, width - 32)
+        return True
+
     def render_saver(self, state, now, tick, protected):
+        if (self.photo_album is not None and self.preferences_document["saver_mode"] == "photos"
+                and self.render_photo(state, tick, protected)):
+            return
         if state["state"] == "playing":
             self.fullscreen(state, now, passive=True)
             if protected:
@@ -1223,8 +1273,8 @@ class UI:
                     self.settings_draft["blank_after_minutes"] = value
                 elif action == "saver_enabled":
                     self.settings_draft["saver_enabled"] = not self.settings_draft["saver_enabled"]
-                elif action == "saver_seconds":
-                    self.settings_draft["saver_seconds"] = value
+                elif action in ("saver_seconds", "saver_mode", "photo_interval"):
+                    self.settings_draft[action] = value
                 elif action == "brightness_slider":
                     self.set_brightness_draft(rect, value, position[0])
                     if pointer_id is not None:

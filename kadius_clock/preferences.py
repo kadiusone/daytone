@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 from .core import SAVER_TIMEOUTS, atomic_json, minutes
 from .palettes import DEFAULT_THEME, PALETTES
+from .photos import PHOTO_INTERVALS
 
-DISPLAY_FILE = 'display-v2.json'
+DISPLAY_FILE = 'display-v3.json'
 SAVER_APPEARANCE_FILE = 'saver-appearance.json'
 TOUCHSCREEN_LANGUAGE_FILE = 'touchscreen-language.json'
 COLOR_THEME_FILE = 'color-theme.json'
@@ -22,6 +23,7 @@ class PreferencesConflict(ValueError):
 
 def defaults(cfg):
     return dict(revision=0, saver_enabled=True, saver_seconds=60,
+                saver_mode='media', photo_interval=30,
                 night_start=cfg['night']['start'], night_end=cfg['night']['end'], night_mode='auto',
                 day_percent=cfg['backlight']['day_percent'], night_percent=cfg['backlight']['night_percent'],
                 saver_day_percent=cfg['backlight']['day_percent'], saver_night_percent=cfg['backlight']['night_percent'],
@@ -37,6 +39,8 @@ def validate(value, cfg):
             result['saver_' + period + '_percent'] = result[period + '_percent']
     if (set(result) != set(defaults(cfg)) or type(result['revision']) is not int or result['revision'] < 0
             or type(result['saver_enabled']) is not bool or type(result['saver_seconds']) is not int
+            or result['saver_mode'] not in ('media', 'photos') or type(result['photo_interval']) is not int
+            or result['photo_interval'] not in PHOTO_INTERVALS
             or result['saver_seconds'] not in SAVER_TIMEOUTS or result['night_mode'] not in ('auto', 'on', 'off')
             or type(result['protection_enabled']) is not bool or type(result['blank_after_minutes']) is not int
             or result['blank_after_minutes'] not in BLANK_TIMEOUTS
@@ -71,6 +75,9 @@ class Preferences:
                 raise ValueError('Plik ustawień jest zbyt duży')
             return self.read_values(json.loads(raw))
         except FileNotFoundError:
+            if self.path.name == DISPLAY_FILE:
+                # The previous release rejects unknown keys. Leave its document intact for rollback.
+                return Preferences(self.path.with_name('display-v2.json'), self.cfg, self.legacy_path).read()
             if self.legacy_path and self.legacy_path != self.path:
                 return Preferences(self.legacy_path, self.cfg).read()
             return self.default_values(self.cfg)

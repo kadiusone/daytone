@@ -38,6 +38,21 @@ class SaverPreferencesTests(unittest.TestCase):
             with self.assertRaises(PreferencesConflict):
                 store.save(dict(protection_enabled=False), 7)
 
+    def test_photo_settings_migrate_from_v2_without_changing_rollback_preferences(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            old = folder / 'display-v2.json'
+            atomic_json(old, {'revision': 7, 'day_percent': 63})
+            previous = old.read_bytes()
+            store = Preferences(folder / DISPLAY_FILE, cfg, legacy_path=folder / 'display.json')
+            self.assertEqual(store.read()['saver_mode'], 'media')
+            saved = store.save({'saver_mode': 'photos', 'photo_interval': 15}, 7)
+            self.assertEqual((saved['day_percent'], saved['saver_mode'], saved['photo_interval']), (63, 'photos', 15))
+            self.assertEqual(old.read_bytes(), previous)
+            with self.assertRaises(ValueError):
+                store.save({'photo_interval': 17}, 8)
+
     def test_invalid_protection_values_preserve_previous_document(self):
         cfg = load_config(ROOT / 'config/clock.json')
         with tempfile.TemporaryDirectory() as directory:
@@ -134,6 +149,63 @@ class ScreensaverTests(unittest.TestCase):
             self.render(161)
             self.assertTrue(self.ui.saver_active)
             self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], (0, 0, 0))
+
+    def test_photo_rotation_removal_and_live_metadata_with_night_protection(self):
+        from kadius_clock.photos import PhotoAlbum
+
+        self.configure(saver_mode='photos', photo_interval=15, protection_enabled=True, blank_after_minutes=15)
+        with tempfile.TemporaryDirectory() as directory:
+            album = self.ui.photo_album = PhotoAlbum(directory)
+            self.render(100)
+            self.render(160)
+            self.assertIsNone(self.ui.photo_surface)
+            self.assertIsNotNone(self.bounds())
+
+            for color in ('red', 'green', 'blue'):
+                source = io.BytesIO()
+                Image.new('RGB', (800, 480), color).save(source, 'PNG')
+                album.add(source.getvalue())
+            first, second, third = album.ids()
+            self.render(161)
+            self.assertEqual(self.ui.photo_key[0], first)
+            self.render(175)
+            self.assertEqual(self.ui.photo_key[0], second)
+            self.render(190)
+            self.assertEqual(self.ui.photo_key[0], third)
+            for photo_id in (third, first):
+                album.path(photo_id).unlink()
+            self.render(191)
+            self.assertEqual(self.ui.photo_key[0], second)
+
+            self.player.update(state='playing', source='radio', title='Live title', artist='Live artist')
+            with patch.object(self.ui, 'text', wraps=self.ui.text) as labels:
+                self.render(1100, NIGHT)
+                self.assertIn('Live title', [call.args[0] for call in labels.call_args_list])
+                self.assertIn('RADIO · Live artist', [call.args[0] for call in labels.call_args_list])
+            self.assertTrue(self.ui.night)
+            self.assertFalse(self.ui.screen_blank)
+            bounds = self.bounds()
+            self.assertTrue(self.ui.pg.Rect(24, 24, 752, 432).contains(
+                self.ui.pg.Rect(bounds[0], bounds[1], bounds[2]-bounds[0], bounds[3]-bounds[1])))
+
+            self.player.update(source='spotify', title='Next track', artist='New artist')
+            with patch.object(self.ui, 'text', wraps=self.ui.text) as labels:
+                self.render(1101, NIGHT)
+                self.assertIn('Next track', [call.args[0] for call in labels.call_args_list])
+                self.assertIn('SPOTIFY · New artist', [call.args[0] for call in labels.call_args_list])
+            with patch('kadius_clock.app.time.monotonic', return_value=1102), patch.object(self.player, 'submit') as submit:
+                self.ui.touch((170, 430))
+                self.ui.render(NIGHT)
+                submit.assert_not_called()
+            self.assertFalse(self.ui.night)
+
+            album.path(second).unlink()
+            self.player.update(state='paused')
+            self.render(1200)
+            self.assertIsNone(self.ui.photo_surface)
+            self.assertIsNotNone(self.bounds())
+            self.render(2100)
+            self.assertTrue(self.ui.screen_blank)
 
     def test_daytime_idle_clock_and_passive_music_switch_do_not_wake(self):
         self.render(100)
