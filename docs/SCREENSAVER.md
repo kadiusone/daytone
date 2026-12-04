@@ -16,6 +16,14 @@ sudo systemctl restart kadius-clock
 ## Adjust the screensaver
 
 - **Display and night** in the web panel contains the same brightness, schedule, and screen protection settings available on the device. Day and night levels are separate.
-- The idle display shows the clock when nothing is playing, and artwork during playback. The first tap restores the controls without triggering the underlying action.
+- In **Clock or artwork** mode, the idle display shows the clock and switches to artwork during playback. The first tap restores the controls without triggering the underlying action.
 - Display protection can shift the image and turn off the screen while playback is idle. Music keeps playing during screen changes. Image shifting reduces the risk of image retention.
 - Under **Screensaver clock**, choose Classic, Large, With weather, or Retro LED. Night mode can use an amber clock. Use the live controls on your display to check that brightness and wake behavior suit the panel.
+
+## Use your own photos
+
+1. Open **Display and night → Screensaver album** in the LAN panel. Add JPEG or PNG files up to 8 MiB and 16 megapixels each. The album holds up to 50 photos.
+2. Choose **Fill the screen** to crop from the center, or **Keep the whole photo** to fill the remaining space with a blurred copy.
+3. Under **Touchscreen settings**, enable the screensaver, choose **Photos** as the screensaver view, and save. Choose a 15, 30, or 60 second photo interval. You can also select the view and interval under **Display → General** on the touchscreen.
+
+The photos stay on the Pi and the slideshow works offline. During playback, the current title, artist, and source appear on a translucent strip at the bottom. When the album is empty, the normal clock or artwork view appears.

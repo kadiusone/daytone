@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.6 — 2026-12-04
+
+- Add a full-screen photo album that works offline after upload through the LAN panel.
+- Show the current radio or Spotify track on a translucent strip at the bottom of the photo.
+- Choose a 15, 30, or 60 second interval. Keep the whole photo on a blurred background or center-crop it to fill the display.
+- Preserve night brightness, display protection, and tap-to-wake in photo mode.
+
 ## 1.8.5 — 2026-12-03
 
 - Add a Home Assistant media player for Daytone with station selection, playback controls, and status.
