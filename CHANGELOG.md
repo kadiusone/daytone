@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.7 — 2026-12-05
+
+- Select and upload multiple photos in the LAN panel, with progress and a retry path for files that could not be added.
+- Shuffle the screensaver album at the start of the slideshow and after each round. Each photo appears once per round, with no immediate repeat between rounds when the album has at least two photos.
+
 ## 1.8.6 — 2026-12-04
 
 - Add a full-screen photo album that works offline after upload through the LAN panel.
