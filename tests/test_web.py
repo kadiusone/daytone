@@ -630,12 +630,13 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         ui.settings_path = Path(self.temp.name) / DISPLAY_FILE
         await self.login()
         response = await self.client.put('/api/settings', headers=self.headers,
-            json=dict(revision=0, saver_seconds=120, night_mode='off', night_start='23:00'))
+            json=dict(revision=0, saver_seconds=120, night_mode='off', night_start='23:00', photo_shuffle=True))
         self.assertEqual(response.status, 200)
         player.refresh_preferences()
         ui.render(datetime(2026, 11, 21, 23))
         self.assertFalse(ui.night)
         self.assertEqual(ui.display_settings['saver_seconds'], 120)
+        self.assertTrue(ui.preferences_document['photo_shuffle'])
         self.assertIs(ui.night_override, False)
         response = await self.client.put('/api/settings', headers=self.headers,
             json=dict(revision=1, saver_seconds=300))

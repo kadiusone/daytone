@@ -16,7 +16,7 @@ from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .palettes import DEFAULT_THEME, PALETTES
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
-from .photos import PHOTO_INTERVALS, PhotoAlbum, photo_frame
+from .photos import PHOTO_INTERVALS, PhotoAlbum, PhotoShuffle, photo_frame
 from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
 from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
 from .station_art import LogoCache, MAX_LOGOS
@@ -110,6 +110,7 @@ class UI:
         self.settings_retry = False
         self.settings_conflict = False
         self.photo_album = None if player.demo else PhotoAlbum(cfg["state_dir"])
+        self.photo_shuffle = PhotoShuffle()
         self.photo_key = None
         self.photo_surface = None
         self.photo_caption = pygame.Surface((768, 72), pygame.SRCALPHA)
@@ -477,8 +478,10 @@ class UI:
             self.button((518, 200, 254, 48), "Zdjęcia", "saver_mode", "photos", selected=photos)
             self.text(self.tr("Zmiana zdjęcia"), (28, 270), 18, self.palette.muted)
             for index, seconds in enumerate(PHOTO_INTERVALS):
-                self.button((260 + index * 172, 256, 168, 48), f"{seconds} s", "photo_interval", seconds,
+                self.button((260 + index * 100, 256, 96, 48), f"{seconds} s", "photo_interval", seconds,
                             selected=photos and seconds == self.settings_draft["photo_interval"], enabled=photos)
+            self.button((564, 256, 208, 48), "Losowa kolejność", "photo_shuffle",
+                        selected=self.settings_draft["photo_shuffle"], enabled=photos)
             brightness = (("day_percent", "Jasność obsługi w dzień", 312),
                           ("night_percent", "Jasność obsługi w nocy", 362))
         elif self.settings_page == 1:
@@ -569,12 +572,17 @@ class UI:
 
     def render_photo(self, state, tick, protected):
         ids = self.photo_album.ids()
-        if not ids:
+        interval = self.preferences_document["photo_interval"]
+        if self.preferences_document["photo_shuffle"]:
+            photo_id = self.photo_shuffle.select(ids, tick, interval)
+        else:
+            self.photo_shuffle.reset()
+            elapsed = max(0, tick - self.passive_since)
+            photo_id = ids[int(elapsed // interval) % len(ids)] if ids else None
+        if photo_id is None:
             self.photo_key = self.photo_surface = None
             return False
 
-        elapsed = max(0, tick - self.passive_since)
-        photo_id = ids[int(elapsed // self.preferences_document["photo_interval"]) % len(ids)]
         key = (photo_id, protected)
         if key != self.photo_key:
             self.photo_key = key
@@ -904,6 +912,8 @@ class UI:
         if document["revision"] < self.preferences_document["revision"]:
             document = self.preferences_document
         if document != self.preferences_document:
+            if document["saver_mode"] != self.preferences_document["saver_mode"]:
+                self.photo_shuffle.reset()
             self.preferences_document = document
             self.display_settings = {k: document[k] for k in ("saver_enabled", "saver_seconds")}
             self.night_override = {"auto": None, "on": True, "off": False}[document["night_mode"]]
@@ -945,6 +955,7 @@ class UI:
         passive = self.night or self.saver_active
         if passive and self.passive_since is None:
             self.passive_since = tick
+            self.photo_shuffle.reset()
         elif not passive:
             self.passive_since = None
         self.screen_blank = bool(passive and document["protection_enabled"]
@@ -1272,8 +1283,8 @@ class UI:
                     self.settings_draft["protection_enabled"] = not self.settings_draft["protection_enabled"]
                 elif action == "blank_after_minutes":
                     self.settings_draft["blank_after_minutes"] = value
-                elif action == "saver_enabled":
-                    self.settings_draft["saver_enabled"] = not self.settings_draft["saver_enabled"]
+                elif action in ("saver_enabled", "photo_shuffle"):
+                    self.settings_draft[action] = not self.settings_draft[action]
                 elif action in ("saver_seconds", "saver_mode", "photo_interval"):
                     self.settings_draft[action] = value
                 elif action == "brightness_slider":

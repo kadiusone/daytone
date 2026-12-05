@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from kadius_clock.photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum, photo_frame
+from kadius_clock.photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum, PhotoShuffle, photo_frame
 
 
 class PhotoAlbumTests(unittest.TestCase):
@@ -56,3 +56,33 @@ class PhotoAlbumTests(unittest.TestCase):
                 self.assertGreater(frame.getpixel((0, 0))[0], 200)
                 self.assertGreater(frame.getpixel((width // 2, 32))[0], 200)
                 self.assertGreater(frame.getpixel((width // 2, height - 32))[2], 200)
+
+
+class PhotoShuffleTests(unittest.TestCase):
+    def test_rounds_never_repeat_at_boundary_and_restart_reshuffles(self):
+        order = PhotoShuffle()
+        ids = ["a", "b", "c"]
+        with patch("kadius_clock.photos.shuffle") as shuffle:
+            self.assertEqual(order.select(ids, 100, 15), "c")
+            self.assertEqual(order.select(ids, 114, 15), "c")
+            self.assertEqual(order.select(ids, 115, 15), "b")
+            self.assertEqual(order.select(ids, 130, 15), "a")
+            shuffle.assert_called_once()
+        with patch("kadius_clock.photos.shuffle", side_effect=list.reverse) as shuffle:
+            next_round = [order.select(ids, tick, 15) for tick in (145, 160, 175)]
+            self.assertNotEqual(next_round[0], "a")
+            self.assertCountEqual(next_round, ids)
+            shuffle.assert_called_once()
+            order.reset()
+            self.assertNotEqual(order.select(ids, 176, 15), next_round[-1])
+            self.assertEqual(shuffle.call_count, 2)
+
+    def test_deleted_photos_are_skipped_and_new_ones_join_next_round(self):
+        order = PhotoShuffle()
+        with patch("kadius_clock.photos.shuffle"):
+            self.assertEqual(order.select(["a", "b", "c"], 100, 15), "c")
+            self.assertEqual(order.select(["a", "d"], 101, 15), "a")
+            self.assertEqual(order.select(["a", "d"], 115, 15), "a")
+            self.assertEqual(order.select(["a", "d"], 116, 15), "d")
+            self.assertEqual(order.select(["d"], 131, 15), "d")
+            self.assertIsNone(order.select([], 132, 15))

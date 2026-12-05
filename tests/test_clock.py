@@ -710,7 +710,7 @@ class UITests(unittest.TestCase):
             self.ui.render(day)
             self.ui.touch((550, 30))
             self.ui.render(day)
-            for target in (("saver_seconds", 120), ("saver_mode", "photos"), ("photo_interval", 15)):
+            for target in (("saver_seconds", 120), ("saver_mode", "photos"), ("photo_interval", 15), ("photo_shuffle", None)):
                 control = next(rect for rect, action, value in self.ui.buttons if (action, value) == target)
                 self.ui.touch(control.center)
                 self.ui.render(day)
@@ -719,6 +719,7 @@ class UITests(unittest.TestCase):
             self.assertEqual(load_display_settings(self.ui.settings_path)["saver_seconds"], 120)
             saved = self.player.snapshot()["display_settings"]
             self.assertEqual((saved["saver_mode"], saved["photo_interval"]), ("photos", 15))
+            self.assertTrue(saved["photo_shuffle"])
             self.assertFalse(self.ui.settings_open)
             self.ui.render(day)
             self.ui.touch((550, 30))

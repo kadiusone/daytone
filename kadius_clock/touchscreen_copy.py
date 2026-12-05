@@ -104,6 +104,7 @@ ENGLISH = {
     "Zegar lub okładka": "Clock or artwork",
     "Zdjęcia": "Photos",
     "Zmiana zdjęcia": "Photo interval",
+    "Losowa kolejność": "Shuffle photos",
     "Wygląd ekranu": "Display settings",
     "Wyłączona": "Off",
     "Wyłączony": "Off",

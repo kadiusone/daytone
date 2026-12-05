@@ -26,4 +26,6 @@ sudo systemctl restart kadius-clock
 2. Choose **Fill the screen** to crop from the center, or **Keep the whole photo** to fill the remaining space with a blurred copy.
 3. Under **Touchscreen settings**, enable the screensaver, choose **Photos** as the screensaver view, and save. Choose a 15, 30, or 60 second photo interval. You can also select the view and interval under **Display → General** on the touchscreen.
 
+Turn on **Shuffle photos** to show every photo once per round in a fresh order. Daytone reshuffles when the slideshow starts and at the end of each round. With two or more photos, the same photo cannot appear twice in a row at a reshuffle.
+
 The photos stay on the Pi and the slideshow works offline. During playback, the current title, artist, and source appear on a translucent strip at the bottom. When the album is empty, the normal clock or artwork view appears.

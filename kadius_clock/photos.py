@@ -4,6 +4,7 @@ import io
 import os
 import re
 from pathlib import Path
+from random import randrange, shuffle
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
@@ -30,6 +31,36 @@ def photo_frame(path, protected):
         inset = ImageOps.contain(image, max_size, LANCZOS)
         frame.paste(inset, ((frame.width - inset.width) // 2, (frame.height - inset.height) // 2))
         return frame
+
+
+class PhotoShuffle:
+    def __init__(self):
+        self.current = None
+        self.pending = []
+        self.changed_at = None
+
+    def reset(self):
+        self.pending.clear()
+        self.changed_at = None
+
+    def select(self, ids, tick, interval):
+        if not ids:
+            self.reset()
+            return None
+        if self.changed_at is not None and tick < self.changed_at + interval and self.current in ids:
+            return self.current
+
+        available = set(ids)
+        self.pending = [photo_id for photo_id in self.pending if photo_id in available]
+        if not self.pending:
+            self.pending = list(ids)
+            shuffle(self.pending)
+            if len(self.pending) > 1 and self.pending[-1] == self.current:
+                index = randrange(len(self.pending) - 1)
+                self.pending[index], self.pending[-1] = self.pending[-1], self.pending[index]
+        self.current = self.pending.pop()
+        self.changed_at = tick
+        return self.current
 
 
 class InvalidPhoto(ValueError):

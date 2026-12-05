@@ -53,6 +53,22 @@ class SaverPreferencesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.save({'photo_interval': 17}, 8)
 
+    def test_shuffle_defaults_off_and_preserves_previous_photo_settings_for_rollback(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            old = folder / 'display-v3.json'
+            atomic_json(old, {'revision': 7, 'saver_mode': 'photos', 'photo_interval': 60})
+            previous = old.read_bytes()
+            store = Preferences(folder / DISPLAY_FILE, cfg)
+            self.assertFalse(store.read()['photo_shuffle'])
+            saved = store.save({'photo_shuffle': True}, 7)
+            self.assertEqual((saved['saver_mode'], saved['photo_interval']), ('photos', 60))
+            self.assertTrue(store.read()['photo_shuffle'])
+            self.assertEqual(old.read_bytes(), previous)
+            with self.assertRaises(ValueError):
+                store.save({'photo_shuffle': 1}, 8)
+
     def test_invalid_protection_values_preserve_previous_document(self):
         cfg = load_config(ROOT / 'config/clock.json')
         with tempfile.TemporaryDirectory() as directory:
