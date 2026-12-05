@@ -455,16 +455,47 @@ async function changePhoto(button,action){
 
 $('#photo-form').onsubmit=event=>{
  event.preventDefault();
- const form=event.currentTarget;
+ const {photo,fit}=event.currentTarget.elements;
  changePhoto(event.submitter,async()=>{
-  const file=form.elements.photo.files[0];
-  if(!file?.size||file.size>8*1024*1024){
-   writeCopy($('#photo-error'),['Wybierz zdjęcie do 8 MiB.','Choose a photo up to 8 MiB.']);
-   return;
-  }
-  await api(`/api/photos?fit=${form.elements.fit.value}`,'POST',file);
-  form.elements.photo.value='';
-  await loadPhotos();
+  const files=Array.from(photo.files);
+  const url=`/api/photos?fit=${fit.value}`;
+  const status=$('#photo-upload-status');
+  const errorBox=$('#photo-error');
+  const remaining=new DataTransfer();
+  let added=0,firstError;
+  photo.disabled=fit.disabled=true;
+  try{
+   for(let index=0;index<files.length;index++){
+    const file=files[index];
+    writeCopy(status,[`Przesyłanie zdjęć: ${index+1} z ${files.length}.`,`Uploading photos: ${index+1} of ${files.length}.`]);
+    try{
+     if(!file.size||file.size>8*1024*1024){
+      throw {status:413,copy:['Plik musi mieć od 1 bajta do 8 MiB.','The file must be between 1 byte and 8 MiB.']};
+     }
+     await api(url,'POST',file);
+     added++;
+    }catch(error){
+     const perFile=error.status===400||error.status===413;
+     const detail=failureCopy(error).map(message=>`${file.name} — ${message}`);
+     if(!error.status){
+      // A lost response can follow a successful save. Keep this file out of automatic retries.
+      firstError=joinCopy(detail,['Sprawdź album przed ponownym wybraniem tego pliku.','Check the album before selecting this file again.']);
+     }else{
+      remaining.items.add(file);
+      if(!firstError||!perFile)firstError=detail;
+     }
+     if(!perFile){
+      for(const pending of files.slice(index+1))remaining.items.add(pending);
+      break;
+     }
+    }
+   }
+   photo.files=remaining.files;
+   writeCopy(status,[`Dodano ${added} z ${files.length} zdjęć.`,`Added ${added} of ${files.length} photos.`]);
+   try{await loadPhotos();}
+   catch(error){firstError=firstError||failureCopy(error);}
+   if(firstError)writeCopy(errorBox,firstError);
+  }finally{photo.disabled=fit.disabled=false;}
  });
 };
 

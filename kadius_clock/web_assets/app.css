@@ -48,3 +48,4 @@ select{appearance:none;-webkit-appearance:none;padding-right:48px;background-ima
 .photo-list li{min-width:0}
 .photo-list img{display:block;width:100%;aspect-ratio:5/3;object-fit:contain;background:#12181b;border-radius:8px;margin-bottom:6px}
 #photo-file{max-width:100%}
+#photo-error{overflow-wrap:anywhere}

@@ -22,7 +22,7 @@ sudo systemctl restart kadius-clock
 
 ## Use your own photos
 
-1. Open **Display and night → Screensaver album** in the LAN panel. Add JPEG or PNG files up to 8 MiB and 16 megapixels each. The album holds up to 50 photos.
+1. Open **Display and night → Screensaver album** in the LAN panel. Select one or more JPEG or PNG files up to 8 MiB and 16 megapixels each. The album holds up to 50 photos.
 2. Choose **Fill the screen** to crop from the center, or **Keep the whole photo** to fill the remaining space with a blurred copy.
 3. Under **Touchscreen settings**, enable the screensaver, choose **Photos** as the screensaver view, and save. Choose a 15, 30, or 60 second photo interval. You can also select the view and interval under **Display → General** on the touchscreen.
 
