@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.8 — 2026-12-10
+
+- Add red, purple, and gold touchscreen themes. Preview them on the device or select them from the LAN panel.
+
 ## 1.8.7 — 2026-12-05
 
 - Select and upload multiple photos in the LAN panel, with progress and a retry path for files that could not be added.

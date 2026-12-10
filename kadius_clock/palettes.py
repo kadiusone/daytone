@@ -70,4 +70,12 @@ PALETTES = {
         inactive=(161, 119, 128), outline=(110, 62, 73),
         divider=(77, 42, 52), cover_rings=(121, 51, 67),
     ),
+    'gold': Palette(
+        background=(21, 23, 27), surface=(35, 38, 44),
+        text=(243, 241, 234), muted=(174, 179, 188),
+        accent=(247, 209, 122), on_accent=(30, 27, 22),
+        warning=(252, 145, 96), error=(255, 138, 138),
+        inactive=(122, 127, 136), outline=(82, 86, 95),
+        divider=(55, 59, 66), cover_rings=(139, 116, 76),
+    ),
 }

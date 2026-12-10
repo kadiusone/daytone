@@ -93,7 +93,7 @@ class ColorThemeTests(unittest.TestCase):
             store = ColorTheme(path, cfg)
             self.assertEqual(store.read(), {'revision': 0, 'theme': 'dark'})
             self.assertFalse(path.exists())
-            self.assertEqual(set(PALETTES), {'dark', 'amber', 'blue', 'light', 'red', 'purple'})
+            self.assertEqual(set(PALETTES), {'dark', 'amber', 'blue', 'light', 'red', 'purple', 'gold'})
             for revision, theme in enumerate(PALETTES):
                 with self.subTest(theme=theme):
                     stored = {'revision': revision + 1, 'theme': theme}
