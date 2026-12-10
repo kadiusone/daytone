@@ -93,7 +93,7 @@ class ColorThemeTests(unittest.TestCase):
             store = ColorTheme(path, cfg)
             self.assertEqual(store.read(), {'revision': 0, 'theme': 'dark'})
             self.assertFalse(path.exists())
-            self.assertEqual(set(PALETTES), {'dark', 'amber', 'blue', 'light', 'red'})
+            self.assertEqual(set(PALETTES), {'dark', 'amber', 'blue', 'light', 'red', 'purple'})
             for revision, theme in enumerate(PALETTES):
                 with self.subTest(theme=theme):
                     stored = {'revision': revision + 1, 'theme': theme}
@@ -158,11 +158,11 @@ class ScreensaverTests(unittest.TestCase):
             tap('theme_cancel')
             self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['dark'].background)
             tap('theme_settings')
-            tap('theme_select', 'red')
+            tap('theme_select', 'purple')
             tap('theme_save')
             tap('settings_cancel')
-            self.assertEqual(self.player.snapshot()['color_theme']['theme'], 'red')
-            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['red'].background)
+            self.assertEqual(self.player.snapshot()['color_theme']['theme'], 'purple')
+            self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], PALETTES['purple'].background)
             self.render(161)
             self.assertTrue(self.ui.saver_active)
             self.assertEqual(self.ui.canvas.get_at((0, 0))[:3], (0, 0, 0))
