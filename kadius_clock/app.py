@@ -23,7 +23,9 @@ from .station_art import LogoCache, MAX_LOGOS
 
 STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense", "Gęsto", 4, 3))
 
-THEME_LABELS = {"dark": "Ciemny", "amber": "Bursztynowy", "blue": "Niebieski", "light": "Jasny"}
+THEME_LABELS = {
+    "dark": "Ciemny", "amber": "Bursztynowy", "blue": "Niebieski", "light": "Jasny", "red": "Czerwony",
+}
 DARK = PALETTES[DEFAULT_THEME]
 BG = DARK.background
 PANEL = DARK.surface
@@ -443,7 +445,8 @@ class UI:
     def display_theme_preferences(self, read_error):
         self.text(self.tr("Motyw kolorystyczny"), (28, 28), 28)
         for index, (theme, label) in enumerate(THEME_LABELS.items()):
-            self.button((28 + 188 * index, 112, 180, 56), label, "theme_select", theme,
+            row, column = divmod(index, 4)
+            self.button((28 + 188 * column, 112 + 64 * row, 180, 56), label, "theme_select", theme,
                         selected=theme == self.theme_draft["theme"])
         if self.theme_draft["theme"] != self.color_theme["theme"]:
             self.text(self.tr("Niezapisane zmiany"), (28, 65), 16, self.palette.warning)

@@ -6,6 +6,7 @@ ENGLISH = {
     "Bursztynowy": "Amber",
     "Niebieski": "Blue",
     "Jasny": "Light",
+    "Czerwony": "Red",
     "Nie odczytano motywu.": "Could not read the theme.",
     "Motyw zmieniono w panelu. Otwórz ponownie.": "Theme changed in the web panel. Reopen this screen.",
     "Nie zapisano motywu. Spróbuj ponownie.": "Could not save the theme. Try again.",

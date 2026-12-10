@@ -54,4 +54,12 @@ PALETTES = {
         inactive=(76, 96, 87), outline=(130, 151, 139),
         divider=(180, 193, 184), cover_rings=(155, 176, 163),
     ),
+    'red': Palette(
+        background=(23, 12, 16), surface=(49, 23, 29),
+        text=(255, 240, 240), muted=(217, 174, 181),
+        accent=(255, 110, 125), on_accent=(44, 12, 20),
+        warning=(255, 207, 132), error=(255, 191, 187),
+        inactive=(161, 119, 128), outline=(110, 62, 73),
+        divider=(77, 42, 52), cover_rings=(121, 51, 67),
+    ),
 }

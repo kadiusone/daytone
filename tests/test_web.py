@@ -204,10 +204,10 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(player.close)
         response = await self.client.get(path, headers=self.headers)
         self.assertEqual(await response.json(), {'theme': 'dark', 'revision': 0})
-        response = await self.client.put(path, json={'theme': 'blue', 'revision': 0}, headers=self.headers)
+        response = await self.client.put(path, json={'theme': 'red', 'revision': 0}, headers=self.headers)
         self.assertEqual(response.status, 200, await response.text())
         player.refresh_preferences()
-        saved = {'theme': 'blue', 'revision': 1}
+        saved = {'theme': 'red', 'revision': 1}
         self.assertEqual(player.snapshot()['color_theme'], saved)
         for theme, revision, status in (('future', 1, 400), ('light', 0, 409)):
             response = await self.client.put(path, json={'theme': theme, 'revision': revision}, headers=self.headers)
