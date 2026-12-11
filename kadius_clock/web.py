@@ -13,8 +13,9 @@ import subprocess
 import time
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import ClientError, web
 from .core import atomic_json, load_config, read_json
+from .github_updates import CACHE_FILE, cached_update, download_package, is_newer, poll_releases
 from .net import PANEL_ENDPOINT_FILE, lan_panel_authority
 from .photos import AlbumFull, InvalidPhoto, MAX_BYTES, PhotoAlbum
 from .playback_api import API_PREFIX, authorized_device, configure_token, player_request, valid_command
@@ -25,7 +26,7 @@ from .stations import StationStore, StationConflict
 from . import ota_client
 from .web_access import AccessStore, AccessConflict, ITERATIONS, password_record, verify_password
 
-VERSION = '1.8.8'
+VERSION = ota_client.APP_VERSION
 COOKIE = '__Host-kadius'
 ASSETS = Path(__file__).with_name('web_assets')
 
@@ -53,6 +54,7 @@ def service_states():
 
 def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
     state_dir = Path(cfg['state_dir'])
+    update_path = state_dir / CACHE_FILE
     access = AccessStore(state_dir, auth_record)
     access.read()  # Invalid/missing policy must never silently open the panel.
     hosts = {host.lower() for host in allowed_hosts}
@@ -368,17 +370,48 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
             raise http_problem(web.HTTPNotFound, 'photo_missing', 'Tego zdjęcia nie ma już w albumie.')
         return web.Response(body=data, content_type='image/jpeg')
 
-    async def ota_status(request):
+    async def ota_state():
         try:
             result = await asyncio.to_thread(ota_client.request, 'status')
         except OSError:
             result = dict(available=False, busy=False, can_rollback=False, phase='unavailable',
                           message='Aktualizacje wymagają pierwszej instalacji mechanizmu na urządzeniu.')
+        return result
+
+    async def ota_status(request):
+        result = await ota_state()
+        update = cached_update(update_path, ota_client.version())
+        result['busy'] = result['busy'] or upload_gate.locked()
+        result['github'] = dict(status=update['status'], tag=update.get('tag'))
         return web.json_response(result)
 
-    async def ota_install(request):
+    def verify_upload_idle():
         if upload_gate.locked():
-            raise http_problem(web.HTTPConflict, 'upload_busy', 'Inna paczka jest już przesyłana.')
+            raise http_problem(web.HTTPConflict, 'upload_busy', 'Trwa inna operacja aktualizacji.')
+
+    async def ota_install_github(request):
+        data = await body(request)
+        tag = data.get('tag')
+        if set(data) != {'tag'} or not isinstance(tag, str):
+            raise ValueError('Potwierdzenie wersji')
+        verify_upload_idle()
+        async with upload_gate:
+            installed = ota_client.version()
+            offer = cached_update(update_path, installed)
+            if offer['status'] != 'available' or tag != offer['tag'] or not is_newer(tag, installed):
+                raise http_problem(web.HTTPConflict, 'github_offer_changed', 'Oferta aktualizacji się zmieniła. Sprawdź najnowszą wersję.')
+            state = await ota_state()
+            if not state['available'] or state['busy']:
+                raise http_problem(web.HTTPConflict, 'upload_busy', 'Aktualizator jest teraz niedostępny.')
+            try:
+                package = await download_package(offer)
+            except (ClientError, asyncio.TimeoutError, ValueError):
+                return error_response(502, 'github_download_failed', 'Nie udało się pobrać paczki z GitHuba. Spróbuj ponownie.')
+            result = await asyncio.to_thread(ota_client.request, 'install', package)
+        return web.json_response(result, status=202)
+
+    async def ota_install(request):
+        verify_upload_idle()
         if request.content_length is not None and request.content_length > ota_client.MAX_PACKAGE:
             raise web.HTTPRequestEntityTooLarge(max_size=ota_client.MAX_PACKAGE,
                                                 actual_size=request.content_length)
@@ -403,7 +436,9 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
         data = await body(request)
         if set(data) != {'confirm'} or not isinstance(data['confirm'], str) or not data['confirm']:
             raise ValueError('Potwierdzenie przywracania')
-        result = await asyncio.to_thread(ota_client.request, 'rollback', expected=data['confirm'])
+        verify_upload_idle()
+        async with upload_gate:
+            result = await asyncio.to_thread(ota_client.request, 'rollback', expected=data['confirm'])
         return web.json_response(result, status=202)
 
     app.add_routes([web.get(API_PREFIX + '/status', playback), web.post(API_PREFIX + '/command', playback),
@@ -421,6 +456,7 @@ def create_app(cfg, allowed_hosts, secure=True, auth_record=None):
                     web.put('/api/touchscreen-language', touchscreen_language),
                     web.get('/api/settings', settings), web.put('/api/settings', settings), web.get('/api/status', status),
                     web.get('/api/ota', ota_status), web.post('/api/ota/install', ota_install),
+                    web.post('/api/ota/install-github', ota_install_github),
                     web.post('/api/ota/rollback', ota_rollback),
                     web.get('/api/access', access_settings), web.put('/api/access', access_settings)])
     return app
@@ -498,6 +534,8 @@ def main():
         context.load_cert_chain(args.cert, args.key)
     secure = context is not None
     app = create_app(cfg, args.hosts, secure=secure)
+    update_path = Path(cfg['state_dir']) / CACHE_FILE
+    app.cleanup_ctx.append(lambda app: poll_releases(app, update_path, ota_client.version()))
     authority = lan_panel_authority(args.bind, args.port)
     if authority and authority.lower() in {host.lower() for host in args.hosts}:
         endpoint_path = Path(cfg['state_dir']) / PANEL_ENDPOINT_FILE

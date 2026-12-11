@@ -1,6 +1,13 @@
 'use strict';
 const $=s=>document.querySelector(s);
 const englishCopy={
+ "Sprawdzam aktualizacje w GitHubie…": "Checking GitHub for updates…",
+ "Masz aktualną wersję.": "You have the latest version.",
+ "Brak paczki aktualizacji w najnowszym wydaniu GitHuba.": "The latest GitHub release has no update package.",
+ "Nie udało się sprawdzić aktualizacji w GitHubie. Daytone spróbuje ponownie.": "Could not check for updates on GitHub. Daytone will try again.",
+ "Dostępna aktualizacja {version}.": "Update {version} is available.",
+ "Pobrać i zainstalować {version}? Ekran i panel na chwilę się uruchomią ponownie.": "Download and install {version}? The touchscreen and panel will briefly restart.",
+ "Pobieranie paczki z GitHuba…": "Downloading the package from GitHub…",
  "Nie udało się wykonać operacji.": "The operation failed.",
  "Brak połączenia z panelem. Spróbuj ponownie.": "Could not connect to the panel. Try again.",
  "Edytuj": "Edit",
@@ -110,7 +117,9 @@ const englishErrors={
  "catalog_query_invalid": "Enter a station name of 2 to 100 characters and select a valid country.",
  "catalog_busy": "A search is running. Try again shortly.",
  "catalog_unavailable": "The directory is temporarily unavailable. Try again or add the station manually.",
- "upload_busy": "Another package is already uploading.",
+ "upload_busy": "Another update operation is running or the updater is unavailable.",
+ "github_offer_changed": "The available update has changed. Check the latest version.",
+ "github_download_failed": "Could not download the package from GitHub. Try again.",
  "upload_timeout": "The package upload timed out.",
  "request_invalid": "Check the form fields and reload the latest values.",
  "save_failed": "Could not save the changes. Check that the device is available.",
@@ -520,14 +529,25 @@ function otaStatusCopy(message){
  return Object.hasOwn(englishCopy,message)?translate(message):[message,'Check the update status on the device.'];
 }
 function renderOta(){
+ const github=ota.github||{};
+ const messages={
+  checking:'Sprawdzam aktualizacje w GitHubie…',
+  current:'Masz aktualną wersję.',
+  no_package:'Brak paczki aktualizacji w najnowszym wydaniu GitHuba.',
+  offline:'Nie udało się sprawdzić aktualizacji w GitHubie. Daytone spróbuje ponownie.',
+  available:'Dostępna aktualizacja {version}.',
+ };
+ writeCopy($('#ota-github-status'),translate(messages[github.status]||messages.checking,{version:github.tag}));
+ $('#ota-github-actions').hidden=github.status!=='available';
  writeCopy($('#ota-status'),otaStatusCopy(ota.message));
  writeCopy($('#ota-current'),releaseLabel(ota.current));writeCopy($('#ota-previous'),releaseLabel(ota.previous));
  const disabled=!ota.available||ota.busy||otaSending;
+ $('#ota-github-install').disabled=disabled;
  $('#ota-file').disabled=disabled;$('#ota-install').disabled=disabled;
  $('#ota-rollback').disabled=disabled||!ota.can_rollback;
  $('#ota-baseline-note').hidden=!(ota.previous||'').startsWith('baseline-');
 }
-async function loadOta(){ota=await api('/api/ota');renderOta();}
+async function loadOta(){const result=await api('/api/ota');if(!otaSending){ota=result;renderOta();}}
 function otaAccepted(){ota.busy=true;ota.message='Żądanie przyjęte. Trwa sprawdzanie i instalacja; panel może się rozłączyć. Po powrocie sprawdź wynik tutaj; zaloguj się, jeśli hasło jest włączone.';renderOta();notice(translate('Aktualizacja przyjęta. Wynik zobaczysz w sekcji Urządzenie.'));}
 function accessFields(){const enabled=$('#access-password-required').checked;$('#access-password-fields').hidden=!enabled;$('#access-open-note').hidden=enabled;for(const id of ['#access-password','#access-password-confirm']){$(id).required=enabled&&!access.password_set;$(id).disabled=!enabled;}writeCopy($('#access-password-note'),translate(access.password_set?'Pozostaw puste, aby zachować dotychczasowe hasło.':'Ustaw hasło od 12 do 128 znaków.'));}
 async function loadAccess(){access=await api('/api/access');panelPasswordRequired=access.password_required;$('#logout').hidden=!panelPasswordRequired;$('#access-password-required').checked=panelPasswordRequired;$('#access-password').value='';$('#access-password-confirm').value='';writeCopy($('#access-transport'),translate(access.transport==='http'?'Połączenie HTTP w domowej sieci.':'Połączenie HTTPS.'));writeCopy($('#access-error'),'');accessFields();}
@@ -542,6 +562,15 @@ $('#access-form').onsubmit=async event=>{
  try{access=await api('/api/access','PUT',body);csrf='';panelPasswordRequired=access.password_required;$('#access-password').value='';$('#access-password-confirm').value='';if(panelPasswordRequired){showLogin();notice(translate('Dostęp zapisany. Zaloguj się hasłem.'));}else{const fresh=await api('/api/session');csrf=fresh.csrf;await openPanel();notice(translate('Hasło wyłączone. Panel otwiera się bez logowania.'));}}
  catch(error){writeCopy($('#access-error'),failureCopy(error));}
  finally{button.disabled=false;}
+};
+$('#ota-github-install').onclick=async()=>{
+ const tag=ota.github?.tag;
+ if(!tag||!window.confirm(pick(translate('Pobrać i zainstalować {version}? Ekran i panel na chwilę się uruchomią ponownie.',{version:tag}))))return;
+ otaSending=true;renderOta();writeCopy($('#ota-error'),'');
+ writeCopy($('#ota-status'),translate('Pobieranie paczki z GitHuba…'));
+ try{await api('/api/ota/install-github','POST',{tag});otaAccepted();}
+ catch(error){writeCopy($('#ota-error'),failureCopy(error));}
+ finally{otaSending=false;renderOta();}
 };
 $('#ota-form').onsubmit=async event=>{
  event.preventDefault();const file=$('#ota-file').files[0];writeCopy($('#ota-error'),'');

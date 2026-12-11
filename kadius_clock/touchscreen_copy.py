@@ -62,6 +62,7 @@ ENGLISH = {
     "Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia.": "Reduces the risk of image retention. Burn-in can still occur.",
     "Otwórz ten adres na urządzeniu w tej samej sieci.": "Open this address on a device on the same network.",
     "Oznacz stacje": "Mark favorites",
+    "Aktualizacja {version} w panelu WWW": "Update {version} in the web panel",
     "Panel WWW": "Web panel",
     "Panel WWW jest niedostępny w sieci lokalnej.": "The web panel is unavailable on the local network.",
     "Po bezczynności": "After inactivity",

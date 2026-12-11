@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.9 — 2026-12-11
+
+- Check the official Daytone GitHub repository for stable updates when the web service starts and every six hours.
+- Download and install an available update from **Device → App updates** after confirming in the web panel. The existing updater verifies the package signature.
+- Show available updates next to the installed version under **More options** on the touchscreen.
+
 ## 1.8.8 — 2026-12-10
 
 - Add red, purple, and gold touchscreen themes. Preview them on the device or select them from the LAN panel.

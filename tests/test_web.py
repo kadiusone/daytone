@@ -5,11 +5,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from aiohttp import web
 from kadius_clock.core import atomic_json, load_config
+from kadius_clock.github_updates import CACHE_FILE, find_update, package_url
 from kadius_clock.net import PANEL_ENDPOINT_FILE, read_panel_url
 from kadius_clock.preferences import DISPLAY_FILE, Preferences, PreferencesConflict
 from kadius_clock.web import create_app, password_record, publish_panel_endpoint, verify_password
@@ -595,6 +596,40 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
             worker.assert_called_once_with('rollback', expected='1.1.0-old')
         response = await self.client.post('/api/ota/rollback', json={}, headers=self.headers)
         self.assertEqual(response.status, 400)
+
+    async def test_github_update_requires_confirmation_and_uses_ota_worker(self):
+        path = '/api/ota/install-github'
+        tag = 'v1.10.0'
+        asset = dict(name='daytone-1.10.0.daytone', state='uploaded',
+                     browser_download_url=package_url(tag), size=7, digest=None)
+        release = dict(tag_name=tag, draft=False, prerelease=False, assets=[asset])
+        candidate = find_update(release, '1.9.9')
+        self.assertEqual(candidate['status'], 'available')
+        self.assertEqual(find_update(release, '1.10.0')['status'], 'current')
+        self.assertEqual(find_update(dict(release, prerelease=True), '1.9.9')['status'], 'no_package')
+        self.assertEqual(find_update(dict(release, assets=[]), '1.9.9')['status'], 'no_package')
+        self.assertEqual(find_update(dict(release, assets=[dict(asset, size=17 * 1024 * 1024)]),
+                                     '1.9.9')['status'], 'no_package')
+        atomic_json(Path(self.temp.name) / CACHE_FILE, dict(candidate, installed='1.9.9', checked=time.time()))
+        with patch('kadius_clock.web.ota_client.version', return_value='1.9.9'), \
+                patch('kadius_clock.web.download_package', return_value=b'package') as download, \
+                patch('kadius_clock.web.ota_client.request',
+                      side_effect=[{'available': True, 'busy': False}] * 2 + [{'accepted': True}]) as worker:
+            response = await self.client.post(path, json={'tag': tag}, headers=self.headers)
+            self.assertEqual(response.status, 401)
+            await self.login()
+            response = await self.client.get('/api/ota', headers=self.headers)
+            self.assertEqual((await response.json())['github'], dict(status='available', tag=tag))
+            response = await self.client.post(path, json={'tag': tag},
+                                              headers=dict(self.headers, **{'X-CSRF-Token': 'wrong'}))
+            self.assertEqual(response.status, 403)
+            response = await self.client.post(path, json={'tag': 'v1.11.0'}, headers=self.headers)
+            self.assertEqual(response.status, 409)
+            download.assert_not_awaited()
+            response = await self.client.post(path, json={'tag': tag}, headers=self.headers)
+            self.assertEqual(response.status, 202, await response.text())
+            download.assert_awaited_once()
+            self.assertEqual(worker.call_args_list, [call('status'), call('status'), call('install', b'package')])
 
     async def test_ota_size_limits_empty_upload_and_unavailable_service(self):
         await self.login()

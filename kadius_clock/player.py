@@ -8,7 +8,9 @@ import time
 from typing import NamedTuple
 from pathlib import Path
 
+from . import ota_client
 from .core import atomic_json, http_url, read_json
+from .github_updates import CACHE_FILE, cached_update
 from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE, TOUCHSCREEN_LANGUAGE_FILE,
                           ColorTheme, Preferences, SaverAppearance, TouchscreenLanguage, defaults)
 from .mpd import MPD
@@ -128,7 +130,8 @@ class Player:
                      "api": self.spotify.configured or demo, "busy": False, "audio_pending": False,
                      "quiet_audio_pending": False, "stations_revision": self.station_revision, "reorder_pending": False, "reorder_error": "",
                      "favorite_pending": False, "favorite_error": "",
-                     "wifi": {"state": "unknown", "signal": None}, "panel_url": None}
+                     "wifi": {"state": "unknown", "signal": None}, "panel_url": None,
+                     "app_version": ota_client.version(), "update_tag": None}
         self.data.update(EMPTY_SPOTIFY_SAMPLE)
         if demo:
             self.data["spotify_commands"] = SPOTIFY_COMMANDS
@@ -342,12 +345,15 @@ class Player:
     def wifi_resources(self):
         from .wifi import read_wifi
         panel_path = Path(self.cfg["state_dir"]) / PANEL_ENDPOINT_FILE
+        update_path = panel_path.with_name(CACHE_FILE)
+        installed = self.snapshot()["app_version"]
         while not self.stopping.is_set():
             try:
                 status = read_wifi()
             except Exception:
                 status = {'state': 'unknown', 'signal': None}
-            self.update(wifi=status, panel_url=read_panel_url(panel_path))
+            update = cached_update(update_path, installed)
+            self.update(wifi=status, panel_url=read_panel_url(panel_path), update_tag=update.get("tag"))
             self.stopping.wait(5)
 
     def submit(self, action, value=None):

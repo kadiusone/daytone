@@ -17,7 +17,7 @@ The installer makes a backup under `/var/backups/kadius/`, sets up the systemd u
 ## Install or restore a release
 
 1. In the panel, open **Device → App updates**.
-2. Select a `.daytone` package of up to 16 MiB and choose **Upload and install**. Confirm the restart.
+2. When Daytone finds a newer stable release in the official GitHub repository, choose **Download and install** and confirm the restart. Daytone checks at web service startup and every six hours, with a retry after 15 minutes if GitHub is unreachable. The Pi touchscreen shows available updates under **More options**. You can also select a local `.daytone` package of up to 16 MiB and choose **Upload and install**.
 3. Once the panel returns, sign in if required and check the update status.
 4. To revert a working update, choose **Restore previous release** and confirm the displayed release. Restoring the original installation from before OTA can remove the update controls from the panel.
 

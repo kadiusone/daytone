@@ -4,6 +4,7 @@ import os
 import socket
 from pathlib import Path
 
+APP_VERSION = '1.8.9'
 MAX_PACKAGE = 16 * 1024 * 1024
 SOCKET = '/run/daytone-ota/control.sock'
 
@@ -12,7 +13,7 @@ def release_id():
     return str(Path(__file__).resolve().parent.parent)
 
 
-def version(default):
+def version(default=APP_VERSION):
     path = Path(release_id()) / 'manifest.json'
     try:
         return json.loads(path.read_text())['version']

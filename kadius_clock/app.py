@@ -404,6 +404,10 @@ class UI:
             self.text(self.tr("Otwórz ten adres na urządzeniu w tej samej sieci."), (52, 200), 18, self.palette.muted, 696)
         else:
             self.text(self.tr("Panel WWW jest niedostępny w sieci lokalnej."), (52, 146), 22, self.palette.muted, 696)
+        version = f'Daytone {state.get("app_version", "")}'.strip()
+        if state.get("update_tag"):
+            version += " · " + self.tr("Aktualizacja {version} w panelu WWW").format(version=state["update_tag"])
+        self.text(version, (52, 224), 18, self.palette.accent, 696)
         self.text(self.tr("Język odtwarzacza"), (28, 286), 22)
         for index, language in enumerate(TOUCHSCREEN_LANGUAGES):
             self.button((540 + index * 120, 267, 112, 58), language.upper(),
