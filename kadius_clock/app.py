@@ -42,6 +42,7 @@ STATION_LIST_AREA = (28, 140, 744, 256)
 WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
 MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
           "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
+PHOTO_FADE_SECONDS = 0.6
 
 
 @dataclass
@@ -116,6 +117,7 @@ class UI:
         self.photo_shuffle = PhotoShuffle()
         self.photo_key = None
         self.photo_surface = None
+        self.photo_fade = None
         self.photo_caption = pygame.Surface((768, 72), pygame.SRCALPHA)
         pygame.draw.rect(self.photo_caption, (6, 12, 16, 184), self.photo_caption.get_rect(), border_radius=12)
         self.saver_active = False
@@ -588,17 +590,20 @@ class UI:
             elapsed = max(0, tick - self.passive_since)
             photo_id = ids[int(elapsed // interval) % len(ids)] if ids else None
         if photo_id is None:
-            self.photo_key = self.photo_surface = None
+            self.photo_key = self.photo_surface = self.photo_fade = None
             return False
 
         key = (photo_id, protected)
         if key != self.photo_key:
+            previous = (self.photo_surface if self.photo_key is not None
+                        and self.photo_key[0] != photo_id and self.photo_key[1] == protected else None)
             self.photo_key = key
             try:
                 frame = photo_frame(self.photo_album.path(photo_id), protected)
-                self.photo_surface = self.pg.image.fromstring(frame.tobytes(), frame.size, "RGB").convert()
+                self.photo_surface = self.pg.image.fromstring(frame.tobytes(), frame.size, "RGB").convert(self.canvas)
             except (OSError, self.pg.error):
                 self.photo_surface = None
+            self.photo_fade = (previous, tick) if previous is not None and self.photo_surface is not None else None
         if self.photo_surface is None:
             return False
 
@@ -606,7 +611,17 @@ class UI:
         # The protected bitmap extends past the screen so an 8 px shift cannot show a black edge.
         x, y = self.saver_position((width - 64, height - 64), tick, protected)
         dx, dy = x - 32, y - 32
-        self.canvas.blit(self.photo_surface, self.photo_surface.get_rect(center=(width // 2 + dx, height // 2 + dy)))
+        rect = self.photo_surface.get_rect(center=(width // 2 + dx, height // 2 + dy))
+        self.canvas.blit(self.photo_surface, rect)
+        if self.photo_fade is not None:
+            previous, started = self.photo_fade
+            remaining = 1 - (tick - started) / PHOTO_FADE_SECONDS
+            if remaining > 0:
+                # Blend the old frame over the opaque new one, never over black.
+                previous.set_alpha(round(255 * remaining))
+                self.canvas.blit(previous, rect)
+            else:
+                self.photo_fade = None
         if state["state"] == "playing":
             left, top = 16 + dx, height - 84 + dy
             self.canvas.blit(self.photo_caption, (left, top))
@@ -970,6 +985,8 @@ class UI:
                                  and document["blank_after_minutes"]
                                  and state["state"] != "playing"
                                  and tick - self.blank_since >= document["blank_after_minutes"] * 60)
+        if not passive or self.screen_blank or document["saver_mode"] != "photos":
+            self.photo_key = self.photo_surface = self.photo_fade = None
         if self.screen_blank:
             brightness = 0
         elif passive:

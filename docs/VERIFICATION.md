@@ -23,6 +23,7 @@ From the intended tag or candidate commit, record the commit, Pi model, OS and a
 - Choose Daytone in Spotify on the same network. Check artwork, playback controls, seek availability, and switching between Spotify and radio.
 - Change the panel language before and after login. Check labels, a validation error, live status, and persistence after reloading. Confirm station names and song metadata keep their original text.
 - Verify night mode, idle behavior, physical lighting, and waking the display by touch.
+- On the Pi 3B+ with the 800 × 480 framebuffer, set the photo interval to 15 seconds and load at least three photos with different aspect ratios. Watch a full round and the next transition with shuffle off and again with shuffle on. Check for smooth fades without black frames or edges, unchanged framing, and a 15-second cadence between changes. Record the candidate commit and hardware result separately from the automated tests.
 - Update an existing installation with a signed candidate package. Confirm the expected release is active and existing stations and settings are preserved. Restore the previous saved release and verify the display and panel after restart.
 
 Useful commands on a Pi:

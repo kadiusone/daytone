@@ -234,6 +234,61 @@ class ScreensaverTests(unittest.TestCase):
             self.render(2100)
             self.assertTrue(self.ui.screen_blank)
 
+    def test_photo_crossfade_preserves_intervals_and_round_boundaries(self):
+        from kadius_clock.photos import PhotoAlbum
+
+        def pixel():
+            canvas = self.ui.canvas
+            for corner in ((0, 0), (799, 0), (0, 479), (799, 479)):
+                self.assertGreater(max(canvas.get_at(corner)[:3]), 100)
+            return canvas.get_at((400, 240))[:3]
+
+        with tempfile.TemporaryDirectory() as directory:
+            album = self.ui.photo_album = PhotoAlbum(directory)
+            channels = {}
+            photos = [((400, 600), 'red'), ((800, 480), 'lime'), ((800, 400), 'blue')]
+            for channel, (size, color) in enumerate(photos):
+                source = io.BytesIO()
+                Image.new('RGB', size, color).save(source, 'PNG')
+                channels[album.add(source.getvalue())] = channel
+            sorted_channels = [channels[photo_id] for photo_id in album.ids()]
+            for shuffle in (False, True):
+                for interval in (15, 30, 60):
+                    with self.subTest(shuffle=shuffle, interval=interval):
+                        self.configure(saver_mode='photos', photo_interval=interval, photo_shuffle=shuffle,
+                                       protection_enabled=interval == 15)
+                        self.render(100)
+                        self.render(160)
+                        previous = pixel()
+                        order = [previous.index(max(previous))]
+                        for step in range(1, 6):
+                            boundary = 160 + step * interval
+                            self.render(boundary - 0.02)
+                            self.assertEqual(pixel(), previous)
+                            self.render(boundary)
+                            self.assertEqual(pixel(), previous)
+                            self.render(boundary + 0.2)
+                            early = pixel()
+                            self.render(boundary + 0.4)
+                            late = pixel()
+                            self.render(boundary + 1)
+                            current = pixel()
+                            outgoing = previous.index(max(previous))
+                            incoming = current.index(max(current))
+                            order.append(incoming)
+                            self.assertNotEqual(outgoing, incoming)
+                            self.assertGreater(current[incoming], late[incoming])
+                            self.assertGreater(late[incoming], early[incoming])
+                            self.assertGreater(early[incoming], 0)
+                            self.assertGreater(previous[outgoing], early[outgoing])
+                            self.assertGreater(early[outgoing], late[outgoing])
+                            self.assertGreater(late[outgoing], 0)
+                            previous = current
+                        self.assertCountEqual(order[:3], sorted_channels)
+                        self.assertCountEqual(order[3:], sorted_channels)
+                        if not shuffle:
+                            self.assertEqual(order, sorted_channels * 2)
+
     def test_daytime_idle_clock_and_passive_music_switch_do_not_wake(self):
         self.render(100)
         self.render(160)
