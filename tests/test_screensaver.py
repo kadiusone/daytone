@@ -512,32 +512,47 @@ class ScreensaverTests(unittest.TestCase):
             self.ui.touch(rect.center)
             self.render(100)
 
+        def assert_choices(labels, selected):
+            with patch.object(self.ui, 'button', wraps=self.ui.button) as button:
+                self.render(100)
+            choices = [call for call in button.call_args_list if call.args[2] == 'photo_transition']
+            self.assertEqual([(call.args[3], self.ui.tr(call.args[1])) for call in choices],
+                             list(zip(('none', 'crossfade'), labels)))
+            self.assertEqual([call.args[3] for call in choices if call.kwargs['selected']], [selected])
+            for rect, action, _ in self.ui.buttons:
+                if action != 'photo_transition':
+                    self.assertFalse(any(rect.colliderect(self.ui.pg.Rect(call.args[0])) for call in choices))
+
         with tempfile.TemporaryDirectory() as directory:
+            cfg = dict(self.cfg, state_dir=directory, backlight=dict(self.cfg['backlight'], path=''))
+            ui_type = type(self.ui)
             self.ui.settings_path = Path(directory) / DISPLAY_FILE
             self.render(100)
             tap('settings')
             self.assertNotIn('photo_transition', [action for _, action, _ in self.ui.buttons])
             tap('saver_mode', 'photos')
-            for revision, language, labels in ((1, 'pl', ('Brak', 'Przenikanie')),
-                                               (2, 'en', ('None', 'Crossfade'))):
-                self.player.update(touchscreen_language=dict(revision=revision, language=language))
-                with patch.object(self.ui, 'button', wraps=self.ui.button) as button:
+            for revision, language, labels, before, after in (
+                (1, 'pl', ('Brak', 'Przenikanie'), 'crossfade', 'none'),
+                (2, 'en', ('None', 'Crossfade'), 'none', 'crossfade'),
+            ):
+                with self.subTest(language=language):
+                    self.player.update(touchscreen_language=dict(revision=revision, language=language))
+                    assert_choices(labels, before)
+                    tap('photo_transition', after)
+                    assert_choices(labels, after)
+                    self.assertEqual(self.player.snapshot()['display_settings']['photo_transition'], before)
+                    tap('settings_save')
+
+                    self.player = Player(cfg)
+                    self.player.update(touchscreen_language=dict(revision=1, language=language))
+                    self.ui = ui_type(cfg, self.player, windowed=True)
                     self.render(100)
-                choices = [call for call in button.call_args_list if call.args[2] == 'photo_transition']
-                self.assertEqual([(call.args[3], self.ui.tr(call.args[1])) for call in choices],
-                                 list(zip(('none', 'crossfade'), labels)))
-                self.assertEqual([call.kwargs['selected'] for call in choices], [False, True])
-                for rect, action, _ in self.ui.buttons:
-                    if action != 'photo_transition':
-                        self.assertFalse(any(rect.colliderect(self.ui.pg.Rect(call.args[0])) for call in choices))
+                    tap('settings')
+                    assert_choices(labels, after)
+
             tap('photo_transition', 'none')
-            self.assertEqual(self.player.snapshot()['display_settings']['photo_transition'], 'crossfade')
-            tap('settings_save')
-            self.assertEqual(Preferences(self.ui.settings_path, self.cfg).read()['photo_transition'], 'none')
-            tap('settings')
-            tap('photo_transition', 'crossfade')
             tap('settings_cancel')
-            self.assertEqual(self.player.snapshot()['display_settings']['photo_transition'], 'none')
+            self.assertEqual(Preferences(self.ui.settings_path, cfg).read()['photo_transition'], 'crossfade')
 
     def test_touchscreen_settings_tabs_save_protection_and_saver_brightness(self):
         self.render(100)
