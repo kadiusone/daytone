@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.10 — 2026-12-12
+
+- Add a soft crossfade between photo slideshow images while preserving the configured interval and image framing.
+
 ## 1.8.9 — 2026-12-11
 
 - Check the official Daytone GitHub repository for stable updates when the web service starts and every six hours.
