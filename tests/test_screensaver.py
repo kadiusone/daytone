@@ -264,14 +264,17 @@ class ScreensaverTests(unittest.TestCase):
                         for step in range(1, 6):
                             boundary = 160 + step * interval
                             self.render(boundary - 0.02)
+                            self.assertEqual(self.ui.frame_interval(), 0.5)
                             self.assertEqual(pixel(), previous)
                             self.render(boundary)
+                            self.assertEqual(self.ui.frame_interval(), 0.04)
                             self.assertEqual(pixel(), previous)
                             self.render(boundary + 0.2)
                             early = pixel()
                             self.render(boundary + 0.4)
                             late = pixel()
                             self.render(boundary + 1)
+                            self.assertEqual(self.ui.frame_interval(), 0.5)
                             current = pixel()
                             outgoing = previous.index(max(previous))
                             incoming = current.index(max(current))

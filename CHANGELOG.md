@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.11 — 2026-12-12
+
+- Make photo slideshow crossfades smoother by rendering more frequently during the transition.
+
 ## 1.8.10 — 2026-12-12
 
 - Add a soft crossfade between photo slideshow images while preserving the configured interval and image framing.

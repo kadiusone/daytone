@@ -632,6 +632,11 @@ class UI:
                       width=width - 64)
         return True
 
+    def frame_interval(self):
+        if self.photo_fade is not None:
+            return 0.04
+        return 0.5 if self.night or self.saver_active else 0.1
+
     def render_saver(self, state, now, tick, protected):
         if (self.photo_album is not None and self.preferences_document["saver_mode"] == "photos"
                 and self.render_photo(state, tick, protected)):
@@ -1505,7 +1510,7 @@ def main():
                 clock.tick(50)
                 continue
             ui.render()
-            next_frame = tick + (0.5 if ui.night or ui.saver_active else 0.1)
+            next_frame = tick + ui.frame_interval()
             if not args.demo and time.monotonic() - last_ready >= 1:
                 from .ota_client import mark_frame
                 try:
