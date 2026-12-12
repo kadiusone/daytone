@@ -69,6 +69,35 @@ class SaverPreferencesTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.save({'photo_shuffle': 1}, 8)
 
+    def test_photo_transition_migrates_from_v4_and_persists_without_changing_rollback_file(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            old = folder / 'display-v4.json'
+            atomic_json(old, {'revision': 7, 'saver_mode': 'photos', 'photo_shuffle': True})
+            previous = old.read_bytes()
+            path = folder / DISPLAY_FILE
+            store = Preferences(path, cfg)
+            loaded = store.read()
+            self.assertEqual(loaded['photo_transition'], 'crossfade')
+            self.assertTrue(loaded['photo_shuffle'])
+            self.assertFalse(path.exists())
+            saved = store.save({'photo_transition': 'none'}, 7)
+            self.assertEqual(saved, dict(loaded, photo_transition='none', revision=8))
+            self.assertEqual(Preferences(path, cfg).read(), saved)
+            self.assertEqual(old.read_bytes(), previous)
+
+    def test_invalid_photo_transitions_preserve_previous_document(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            store = Preferences(Path(directory) / DISPLAY_FILE, cfg)
+            self.assertEqual(store.read()['photo_transition'], 'crossfade')
+            saved = store.save({'photo_transition': 'crossfade'}, 0)
+            for value in ('slide', '', None, False, [], {}):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    store.save({'photo_transition': value}, 1)
+                self.assertEqual(store.read(), saved)
+
     def test_invalid_protection_values_preserve_previous_document(self):
         cfg = load_config(ROOT / 'config/clock.json')
         with tempfile.TemporaryDirectory() as directory:
@@ -235,6 +264,12 @@ class ScreensaverTests(unittest.TestCase):
             self.assertTrue(self.ui.screen_blank)
 
     def test_photo_crossfade_preserves_intervals_and_round_boundaries(self):
+        self.check_photo_transitions('crossfade')
+
+    def test_photos_switch_immediately_without_changing_intervals_or_round_boundaries(self):
+        self.check_photo_transitions('none')
+
+    def check_photo_transitions(self, transition):
         from kadius_clock.photos import PhotoAlbum
 
         def pixel():
@@ -256,7 +291,7 @@ class ScreensaverTests(unittest.TestCase):
                 for interval in (15, 30, 60):
                     with self.subTest(shuffle=shuffle, interval=interval):
                         self.configure(saver_mode='photos', photo_interval=interval, photo_shuffle=shuffle,
-                                       protection_enabled=interval == 15)
+                                       protection_enabled=interval == 15, photo_transition=transition)
                         self.render(100)
                         self.render(160)
                         previous = pixel()
@@ -267,8 +302,8 @@ class ScreensaverTests(unittest.TestCase):
                             self.assertEqual(self.ui.frame_interval(), 0.5)
                             self.assertEqual(pixel(), previous)
                             self.render(boundary)
-                            self.assertEqual(self.ui.frame_interval(), 0.04)
-                            self.assertEqual(pixel(), previous)
+                            self.assertEqual(self.ui.frame_interval(), 0.04 if transition == 'crossfade' else 0.5)
+                            at_boundary = pixel()
                             self.render(boundary + 0.2)
                             early = pixel()
                             self.render(boundary + 0.4)
@@ -280,12 +315,16 @@ class ScreensaverTests(unittest.TestCase):
                             incoming = current.index(max(current))
                             order.append(incoming)
                             self.assertNotEqual(outgoing, incoming)
-                            self.assertGreater(current[incoming], late[incoming])
-                            self.assertGreater(late[incoming], early[incoming])
-                            self.assertGreater(early[incoming], 0)
-                            self.assertGreater(previous[outgoing], early[outgoing])
-                            self.assertGreater(early[outgoing], late[outgoing])
-                            self.assertGreater(late[outgoing], 0)
+                            if transition == 'crossfade':
+                                self.assertEqual(at_boundary, previous)
+                                self.assertGreater(current[incoming], late[incoming])
+                                self.assertGreater(late[incoming], early[incoming])
+                                self.assertGreater(early[incoming], 0)
+                                self.assertGreater(previous[outgoing], early[outgoing])
+                                self.assertGreater(early[outgoing], late[outgoing])
+                                self.assertGreater(late[outgoing], 0)
+                            else:
+                                self.assertEqual((at_boundary, early, late), (current, current, current))
                             previous = current
                         self.assertCountEqual(order[:3], sorted_channels)
                         self.assertCountEqual(order[3:], sorted_channels)
@@ -450,6 +489,40 @@ class ScreensaverTests(unittest.TestCase):
         self.assertFalse(self.ui.screen_blank)
         self.assertFalse(self.ui.saver_active)
         self.assertFalse(self.ui.night)
+
+    def test_touchscreen_photo_transition_choices_are_localized_and_saved(self):
+        def tap(action, value=None):
+            rect = next(rect for rect, name, argument in self.ui.buttons
+                        if name == action and (value is None or value == argument))
+            self.ui.touch(rect.center)
+            self.render(100)
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.ui.settings_path = Path(directory) / DISPLAY_FILE
+            self.render(100)
+            tap('settings')
+            self.assertNotIn('photo_transition', [action for _, action, _ in self.ui.buttons])
+            tap('saver_mode', 'photos')
+            for revision, language, labels in ((1, 'pl', ('Brak', 'Przenikanie')),
+                                               (2, 'en', ('None', 'Crossfade'))):
+                self.player.update(touchscreen_language=dict(revision=revision, language=language))
+                with patch.object(self.ui, 'button', wraps=self.ui.button) as button:
+                    self.render(100)
+                choices = [call for call in button.call_args_list if call.args[2] == 'photo_transition']
+                self.assertEqual([(call.args[3], self.ui.tr(call.args[1])) for call in choices],
+                                 list(zip(('none', 'crossfade'), labels)))
+                self.assertEqual([call.kwargs['selected'] for call in choices], [False, True])
+                for rect, action, _ in self.ui.buttons:
+                    if action != 'photo_transition':
+                        self.assertFalse(any(rect.colliderect(self.ui.pg.Rect(call.args[0])) for call in choices))
+            tap('photo_transition', 'none')
+            self.assertEqual(self.player.snapshot()['display_settings']['photo_transition'], 'crossfade')
+            tap('settings_save')
+            self.assertEqual(Preferences(self.ui.settings_path, self.cfg).read()['photo_transition'], 'none')
+            tap('settings')
+            tap('photo_transition', 'crossfade')
+            tap('settings_cancel')
+            self.assertEqual(self.player.snapshot()['display_settings']['photo_transition'], 'none')
 
     def test_touchscreen_settings_tabs_save_protection_and_saver_brightness(self):
         self.render(100)

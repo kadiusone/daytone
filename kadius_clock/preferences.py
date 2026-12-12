@@ -7,8 +7,9 @@ from .core import SAVER_TIMEOUTS, atomic_json, minutes
 from .palettes import DEFAULT_THEME, PALETTES
 from .photos import PHOTO_INTERVALS
 
-DISPLAY_FILE = 'display-v4.json'
-PREVIOUS_DISPLAY_FILE = {DISPLAY_FILE: 'display-v3.json', 'display-v3.json': 'display-v2.json'}
+DISPLAY_FILE = 'display-v5.json'
+PREVIOUS_DISPLAY_FILE = {DISPLAY_FILE: 'display-v4.json', 'display-v4.json': 'display-v3.json',
+                         'display-v3.json': 'display-v2.json'}
 SAVER_APPEARANCE_FILE = 'saver-appearance.json'
 TOUCHSCREEN_LANGUAGE_FILE = 'touchscreen-language.json'
 COLOR_THEME_FILE = 'color-theme.json'
@@ -16,6 +17,7 @@ TOUCHSCREEN_LANGUAGES = ('pl', 'en')
 CLOCK_STYLES = ('classic', 'minimal', 'weather', 'retro')
 BLANK_TIMEOUTS = (0, 15, 30, 60, 120)
 STATION_LAYOUTS = ('list', 'tiles', 'dense')
+PHOTO_TRANSITIONS = ('none', 'crossfade')
 
 
 class PreferencesConflict(ValueError):
@@ -24,7 +26,7 @@ class PreferencesConflict(ValueError):
 
 def defaults(cfg):
     return dict(revision=0, saver_enabled=True, saver_seconds=60,
-                saver_mode='media', photo_interval=30, photo_shuffle=False,
+                saver_mode='media', photo_interval=30, photo_shuffle=False, photo_transition='crossfade',
                 night_start=cfg['night']['start'], night_end=cfg['night']['end'], night_mode='auto',
                 day_percent=cfg['backlight']['day_percent'], night_percent=cfg['backlight']['night_percent'],
                 saver_day_percent=cfg['backlight']['day_percent'], saver_night_percent=cfg['backlight']['night_percent'],
@@ -42,6 +44,7 @@ def validate(value, cfg):
             or type(result['saver_enabled']) is not bool or type(result['saver_seconds']) is not int
             or result['saver_mode'] not in ('media', 'photos') or type(result['photo_interval']) is not int
             or result['photo_interval'] not in PHOTO_INTERVALS or type(result['photo_shuffle']) is not bool
+            or result['photo_transition'] not in PHOTO_TRANSITIONS
             or result['saver_seconds'] not in SAVER_TIMEOUTS or result['night_mode'] not in ('auto', 'on', 'off')
             or type(result['protection_enabled']) is not bool or type(result['blank_after_minutes']) is not int
             or result['blank_after_minutes'] not in BLANK_TIMEOUTS

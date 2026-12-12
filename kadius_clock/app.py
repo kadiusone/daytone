@@ -17,7 +17,8 @@ from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
 from .palettes import DEFAULT_THEME, PALETTES
 from .player import AUDIO_ACTIONS, TRANSPORT_ACTIONS, Player, transport_allowed
 from .photos import PHOTO_INTERVALS, PhotoAlbum, PhotoShuffle, photo_frame
-from .preferences import BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict
+from .preferences import (BLANK_TIMEOUTS, CLOCK_STYLES, DISPLAY_FILE, PHOTO_TRANSITIONS,
+                          TOUCHSCREEN_LANGUAGES, Preferences, PreferencesConflict)
 from .touchscreen_copy import ENGLISH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS
 from .station_art import LogoCache, MAX_LOGOS
 
@@ -473,27 +474,31 @@ class UI:
             self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
                         selected=page == self.settings_page)
         if self.settings_page == 0:
-            self.text(self.tr("Wygaszacz"), (28, 102), 24)
+            self.text(self.tr("Wygaszacz"), (28, 94), 24)
             enabled = self.settings_draft["saver_enabled"]
-            self.button((588, 88, 184, 48), "Włączony" if enabled else "Wyłączony",
+            self.button((588, 82, 184, 44), "Włączony" if enabled else "Wyłączony",
                         "saver_enabled", selected=enabled)
-            self.text(self.tr("Po bezczynności"), (28, 158), 18, self.palette.muted)
+            self.text(self.tr("Po bezczynności"), (28, 141), 18, self.palette.muted)
             for index, seconds in enumerate(SAVER_TIMEOUTS):
                 label = f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
-                self.button((260 + index * 129, 144, 125, 48), label, "saver_seconds", seconds,
+                self.button((260 + index * 129, 129, 125, 44), label, "saver_seconds", seconds,
                             selected=seconds == self.settings_draft["saver_seconds"], enabled=enabled)
-            self.text(self.tr("Widok wygaszacza"), (28, 214), 18, self.palette.muted)
+            self.text(self.tr("Widok wygaszacza"), (28, 188), 18, self.palette.muted)
             photos = self.settings_draft["saver_mode"] == "photos"
-            self.button((260, 200, 254, 48), "Zegar lub okładka", "saver_mode", "media", selected=not photos)
-            self.button((518, 200, 254, 48), "Zdjęcia", "saver_mode", "photos", selected=photos)
-            self.text(self.tr("Zmiana zdjęcia"), (28, 270), 18, self.palette.muted)
+            self.button((260, 176, 254, 44), "Zegar lub okładka", "saver_mode", "media", selected=not photos)
+            self.button((518, 176, 254, 44), "Zdjęcia", "saver_mode", "photos", selected=photos)
+            self.text(self.tr("Zmiana zdjęcia"), (28, 235), 18, self.palette.muted)
             for index, seconds in enumerate(PHOTO_INTERVALS):
-                self.button((260 + index * 100, 256, 96, 48), f"{seconds} s", "photo_interval", seconds,
+                self.button((260 + index * 100, 223, 96, 44), f"{seconds} s", "photo_interval", seconds,
                             selected=photos and seconds == self.settings_draft["photo_interval"], enabled=photos)
-            self.button((564, 256, 208, 48), "Losowa kolejność", "photo_shuffle",
+            self.button((564, 223, 208, 44), "Losowa kolejność", "photo_shuffle",
                         selected=self.settings_draft["photo_shuffle"], enabled=photos)
-            brightness = (("day_percent", "Jasność obsługi w dzień", 312),
-                          ("night_percent", "Jasność obsługi w nocy", 362))
+            self.text(self.tr("Przejście między zdjęciami"), (28, 282), 18, self.palette.muted, 228)
+            for index, (transition, label) in enumerate(zip(PHOTO_TRANSITIONS, ("Brak", "Przenikanie"))):
+                self.button((260 + index * 258, 270, 254, 44), label, "photo_transition", transition,
+                            selected=transition == self.settings_draft["photo_transition"], enabled=photos)
+            brightness = (("day_percent", "Jasność obsługi w dzień", 317),
+                          ("night_percent", "Jasność obsługi w nocy", 366))
         elif self.settings_page == 1:
             self.text(self.tr("Jasność wygaszacza"), (28, 104), 24)
             brightness = (("saver_day_percent", "W dzień", 166),
@@ -594,8 +599,9 @@ class UI:
             return False
 
         key = (photo_id, protected)
+        crossfade = self.preferences_document["photo_transition"] == "crossfade"
         if key != self.photo_key:
-            previous = (self.photo_surface if self.photo_key is not None
+            previous = (self.photo_surface if crossfade and self.photo_key is not None
                         and self.photo_key[0] != photo_id and self.photo_key[1] == protected else None)
             self.photo_key = key
             try:
@@ -604,6 +610,8 @@ class UI:
             except (OSError, self.pg.error):
                 self.photo_surface = None
             self.photo_fade = (previous, tick) if previous is not None and self.photo_surface is not None else None
+        elif not crossfade:
+            self.photo_fade = None
         if self.photo_surface is None:
             return False
 
@@ -1315,7 +1323,7 @@ class UI:
                     self.settings_draft["blank_after_minutes"] = value
                 elif action in ("saver_enabled", "photo_shuffle"):
                     self.settings_draft[action] = not self.settings_draft[action]
-                elif action in ("saver_seconds", "saver_mode", "photo_interval"):
+                elif action in ("saver_seconds", "saver_mode", "photo_interval", "photo_transition"):
                     self.settings_draft[action] = value
                 elif action == "brightness_slider":
                     self.set_brightness_draft(rect, value, position[0])
