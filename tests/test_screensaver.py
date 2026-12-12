@@ -74,18 +74,33 @@ class SaverPreferencesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             old = folder / 'display-v4.json'
-            atomic_json(old, {'revision': 7, 'saver_mode': 'photos', 'photo_shuffle': True})
+            legacy = dict(revision=7, saver_mode='photos', photo_interval=15, photo_shuffle=True,
+                          day_percent=63, saver_day_percent=42, night_mode='on', station_layout='dense')
+            atomic_json(old, legacy)
             previous = old.read_bytes()
             path = folder / DISPLAY_FILE
             store = Preferences(path, cfg)
             loaded = store.read()
             self.assertEqual(loaded['photo_transition'], 'crossfade')
-            self.assertTrue(loaded['photo_shuffle'])
+            self.assertEqual({key: loaded[key] for key in legacy}, legacy)
             self.assertFalse(path.exists())
             saved = store.save({'photo_transition': 'none'}, 7)
             self.assertEqual(saved, dict(loaded, photo_transition='none', revision=8))
             self.assertEqual(Preferences(path, cfg).read(), saved)
             self.assertEqual(old.read_bytes(), previous)
+
+    def test_both_photo_transitions_round_trip(self):
+        cfg = load_config(ROOT / 'config/clock.json')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / DISPLAY_FILE
+            for revision, mode in enumerate(('none', 'crossfade')):
+                with self.subTest(mode=mode):
+                    store = Preferences(path, cfg)
+                    store.save({'photo_transition': mode}, revision)
+                    self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['photo_transition'], mode)
+                    reloaded = Preferences(path, cfg).read()
+                    self.assertEqual(reloaded['photo_transition'], mode)
+                    self.assertEqual(reloaded['revision'], revision + 1)
 
     def test_invalid_photo_transitions_preserve_previous_document(self):
         cfg = load_config(ROOT / 'config/clock.json')
