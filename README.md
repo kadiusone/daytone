@@ -94,11 +94,23 @@ For installs without OTA, back up your configuration and data before rerunning t
 
 ## Tests
 
+### Quick local check for developers
+
+From the repository root, run the installer in dry-run mode:
+
+```sh
+bash scripts/install.sh --dry-run --soloist
+```
+
+This prints the installation plan without changing the system. It needs Bash,
+but no Raspberry Pi, `sudo`, or Python environment. It does not run the unit tests.
+
+### Test suite
+
 ```sh
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   .venv/bin/python -m unittest discover -s tests -v
 node tests/station_reorder_web.cjs
-bash scripts/install.sh --dry-run --soloist
 ```
 
 See the [changelog](CHANGELOG.md) for release changes and the [MIT license](LICENSE) for the application source. Music services and broadcast streams have their own terms. Weather data is from [Open-Meteo](https://open-meteo.com/en/docs) and station search is provided by [Radio Browser](https://www.radio-browser.info/).
