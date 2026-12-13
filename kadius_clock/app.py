@@ -43,7 +43,6 @@ STATION_LIST_AREA = (28, 140, 744, 256)
 WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
 MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
           "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
-PHOTO_FADE_SECONDS = 0.6
 
 
 @dataclass
@@ -623,7 +622,7 @@ class UI:
         self.canvas.blit(self.photo_surface, rect)
         if self.photo_fade is not None:
             previous, started = self.photo_fade
-            remaining = 1 - (tick - started) / PHOTO_FADE_SECONDS
+            remaining = 1 - (tick - started) / self.preferences_document["photo_transition_seconds"]
             if remaining > 0:
                 # Blend the old frame over the opaque new one, never over black.
                 previous.set_alpha(round(255 * remaining))

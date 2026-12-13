@@ -55,6 +55,14 @@
       <option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option>
     </select>
     <label class="switch-row"><span data-en="Shuffle photos">Losowa kolejność zdjęć</span><input name="photo_shuffle" type="checkbox" role="switch"></label>
+    <label for="photo_transition" data-en="Photo transition">Przejście między zdjęciami</label>
+    <select name="photo_transition" id="photo_transition" disabled>
+      <option value="none" data-en="None">Brak</option>
+      <option value="crossfade" data-en="Crossfade">Przenikanie</option>
+    </select>
+    <label for="photo_transition_seconds" data-en="Crossfade duration (s)">Czas przenikania (s)</label>
+    <input name="photo_transition_seconds" id="photo_transition_seconds" type="number" min="0.1" max="5" step="any" required disabled aria-describedby="photo-transition-duration-note">
+    <p id="photo-transition-duration-note" class="footnote" data-en="Only for Crossfade. Enter 0.1 to 5 seconds.">Tylko dla Przenikania. Wpisz od 0,1 do 5 sekund.</p>
   </div>
   <div class="display-settings-section">
     <h3 data-en="Screensaver brightness">Jasność wygaszacza</h3>

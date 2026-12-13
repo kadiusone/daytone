@@ -34,6 +34,70 @@ class WebTests(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         self.temp.cleanup()
 
+    async def test_photo_transition_is_shared_with_touchscreen(self):
+        from datetime import datetime
+        from kadius_clock.app import UI
+        from kadius_clock.player import Player
+
+        await self.login()
+        path = '/api/settings'
+        current = await (await self.client.get(path, headers=self.headers)).json()
+        for before, after in (('none', 'crossfade'), ('crossfade', 'none')):
+            with self.subTest(web=before, touchscreen=after):
+                response = await self.client.put(path, headers=self.headers, json=dict(
+                    revision=current['revision'], saver_mode='photos', photo_transition=before,
+                ))
+                self.assertEqual(response.status, 200, await response.text())
+                document = await (await self.client.get(path, headers=self.headers)).json()
+                self.assertEqual(document['photo_transition'], before)
+                cfg = dict(self.cfg, backlight=dict(self.cfg['backlight'], path=''))
+                with patch.dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy'):
+                    ui = UI(cfg, Player(cfg), windowed=True)
+                    try:
+                        now = datetime(2026, 11, 23, 12)
+                        ui.render(now)
+                        for action, value in (('settings', None), ('photo_transition', after), ('settings_save', None)):
+                            if action == 'photo_transition':
+                                self.assertEqual(ui.settings_draft['photo_transition'], before)
+                            button = next(rect for rect, name, arg in ui.buttons if name == action and arg == value)
+                            ui.touch(button.center)
+                            ui.render(now)
+                    finally:
+                        ui.pg.quit()
+                current = await (await self.client.get(path, headers=self.headers)).json()
+                self.assertEqual(current['photo_transition'], after)
+
+    async def test_photo_transition_duration_migrates_and_validates_through_api(self):
+        legacy = Path(self.temp.name) / 'display-v5.json'
+        old = dict(revision=7, saver_mode='photos', photo_transition='none', photo_interval=15, photo_shuffle=True)
+        atomic_json(legacy, old)
+        await self.login()
+        path = '/api/settings'
+
+        async def read():
+            return await (await self.client.get(path, headers=self.headers)).json()
+
+        current = await read()
+        self.assertEqual(current['photo_transition_seconds'], 0.6)
+        self.assertEqual({key: current[key] for key in old}, old)
+        for seconds in (0.1, 1.25, 5):
+            with self.subTest(valid=seconds):
+                response = await self.client.put(path, headers=self.headers, json=dict(
+                    revision=current['revision'], photo_transition_seconds=seconds,
+                ))
+                self.assertEqual(response.status, 200, await response.text())
+                current = await read()
+                self.assertEqual(current, await response.json())
+                self.assertEqual(current['photo_transition_seconds'], seconds)
+        self.assertEqual(json.loads(legacy.read_text()), old)
+        for invalid in (0, 0.09, 5.01, '1.5', True, None, float('nan'), float('inf')):
+            with self.subTest(invalid=invalid):
+                response = await self.client.put(path, headers=self.headers, json=dict(
+                    revision=current['revision'], photo_transition_seconds=invalid,
+                ))
+                self.assertEqual(response.status, 400, await response.text())
+                self.assertEqual(await read(), current)
+
     async def test_photo_album_requires_session_and_csrf_and_limits_streamed_uploads(self):
         import io
         from PIL import Image

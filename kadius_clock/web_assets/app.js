@@ -325,7 +325,7 @@ async function toggleFavorite(station){
   if(row)row.querySelector('[aria-pressed]').focus();else $('#add').focus();
  }
 }
-async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode','photo_interval','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.photo_shuffle.checked=preferences.photo_shuffle;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');}
+async function loadSettings(){preferences=await api('/api/settings');const form=$('#settings-form');for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode','photo_interval','photo_transition','photo_transition_seconds','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent','blank_after_minutes'])form.elements[key].value=preferences[key];form.elements.saver_enabled.checked=preferences.saver_enabled;form.elements.photo_shuffle.checked=preferences.photo_shuffle;form.elements.protection_enabled.checked=preferences.protection_enabled;saverProtectionFields();writeCopy($('#settings-error'),'');}
 const playbackCopy={
  spotify_select:'Select Daytone in Spotify',
  radio_select:'Choose a station',
@@ -362,8 +362,9 @@ settingsForm.onsubmit=async event=>{
   photo_shuffle:fields.photo_shuffle.checked,
   protection_enabled:fields.protection_enabled.checked,
  };
- for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode'])body[key]=fields[key].value;
+ for(const key of ['station_layout','night_start','night_end','night_mode','saver_mode','photo_transition'])body[key]=fields[key].value;
  for(const key of ['blank_after_minutes','photo_interval','saver_seconds','day_percent','night_percent','saver_day_percent','saver_night_percent'])body[key]=Number(fields[key].value);
+ if(!fields.photo_transition_seconds.disabled)body.photo_transition_seconds=fields.photo_transition_seconds.valueAsNumber;
  settingsSave.disabled=settingsReload.disabled=true;
  try{
   preferences=await api('/api/settings','PUT',body);
@@ -511,10 +512,12 @@ $('#photo-form').onsubmit=event=>{
 function saverProtectionFields(){
  const fields=$('#settings-form').elements;
  fields.blank_after_minutes.disabled=!fields.protection_enabled.checked;
- fields.photo_shuffle.disabled=fields.photo_interval.disabled=fields.saver_mode.value!=='photos';
+ fields.photo_shuffle.disabled=fields.photo_interval.disabled=fields.photo_transition.disabled=fields.saver_mode.value!=='photos';
+ fields.photo_transition_seconds.disabled=fields.photo_transition.disabled||fields.photo_transition.value!=='crossfade';
 }
 $('#settings-form').elements.protection_enabled.onchange=saverProtectionFields;
 $('#settings-form').elements.saver_mode.onchange=saverProtectionFields;
+$('#settings-form').elements.photo_transition.onchange=saverProtectionFields;
 settingsReload.onclick=async()=>{
  settingsSave.disabled=settingsReload.disabled=true;
  try{

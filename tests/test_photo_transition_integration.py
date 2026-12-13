@@ -11,6 +11,7 @@ from kadius_clock.app import UI
 from kadius_clock.core import atomic_json, load_config
 from kadius_clock.photos import PhotoAlbum
 from kadius_clock.player import Player
+from kadius_clock.preferences import DISPLAY_FILE, Preferences
 
 
 class PhotoTransitionIntegrationTests(unittest.TestCase):
@@ -41,10 +42,10 @@ class PhotoTransitionIntegrationTests(unittest.TestCase):
                         return ui.canvas.get_at((400, 240))[:3]
 
                     sample(100)
-                    frames = tuple(sample(tick) for tick in (160, 175, 175.3, 176))
+                    frames = tuple(sample(tick) for tick in (160, 175, 175.3, 176, 178))
                     if save is not None:
                         # Wake the slideshow, open Settings and tap the actual buttons.
-                        with patch('kadius_clock.app.time.monotonic', return_value=177):
+                        with patch('kadius_clock.app.time.monotonic', return_value=179):
                             ui.touch((400, 240))
                             ui.render(now)
                             for action, value in (('settings', None), ('photo_transition', save),
@@ -58,7 +59,8 @@ class PhotoTransitionIntegrationTests(unittest.TestCase):
                     ui.pg.quit()
 
             legacy = run_show(save='none')
-            first, boundary, blended, second = legacy
+            first, boundary, blended, second, settled = legacy
+            self.assertEqual(second, settled)
             self.assertEqual({first.index(max(first)), second.index(max(second))}, {0, 2})
             self.assertGreater(min(max(first), max(second)), 200)
             self.assertEqual(boundary, first)
@@ -66,6 +68,15 @@ class PhotoTransitionIntegrationTests(unittest.TestCase):
             self.assertGreater(blended[2], 50)
 
             with self.subTest(restarted_with='none'):
-                self.assertEqual(run_show(save='crossfade'), (first, second, second, second))
+                self.assertEqual(run_show(save='crossfade'), (first, second, second, second, second))
             with self.subTest(restarted_with='crossfade'):
                 self.assertEqual(run_show(), legacy)
+            with self.subTest(custom_duration=2):
+                store = Preferences(Path(state) / DISPLAY_FILE, cfg)
+                store.save({'photo_transition_seconds': 2}, store.read()['revision'])
+                start, boundary, _, midpoint, end = run_show(save='none')
+                self.assertEqual((start, boundary, end), (first, first, second))
+                self.assertGreater(midpoint[0], 100)
+                self.assertGreater(midpoint[2], 100)
+                self.assertEqual(store.read()['photo_transition_seconds'], 2)
+                self.assertEqual(run_show(), (first, second, second, second, second))

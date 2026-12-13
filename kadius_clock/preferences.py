@@ -7,8 +7,9 @@ from .core import SAVER_TIMEOUTS, atomic_json, minutes
 from .palettes import DEFAULT_THEME, PALETTES
 from .photos import PHOTO_INTERVALS
 
-DISPLAY_FILE = 'display-v5.json'
-PREVIOUS_DISPLAY_FILE = {DISPLAY_FILE: 'display-v4.json', 'display-v4.json': 'display-v3.json',
+DISPLAY_FILE = 'display-v6.json'
+PREVIOUS_DISPLAY_FILE = {DISPLAY_FILE: 'display-v5.json', 'display-v5.json': 'display-v4.json',
+                         'display-v4.json': 'display-v3.json',
                          'display-v3.json': 'display-v2.json'}
 SAVER_APPEARANCE_FILE = 'saver-appearance.json'
 TOUCHSCREEN_LANGUAGE_FILE = 'touchscreen-language.json'
@@ -27,6 +28,7 @@ class PreferencesConflict(ValueError):
 def defaults(cfg):
     return dict(revision=0, saver_enabled=True, saver_seconds=60,
                 saver_mode='media', photo_interval=30, photo_shuffle=False, photo_transition='crossfade',
+                photo_transition_seconds=0.6,
                 night_start=cfg['night']['start'], night_end=cfg['night']['end'], night_mode='auto',
                 day_percent=cfg['backlight']['day_percent'], night_percent=cfg['backlight']['night_percent'],
                 saver_day_percent=cfg['backlight']['day_percent'], saver_night_percent=cfg['backlight']['night_percent'],
@@ -50,6 +52,10 @@ def validate(value, cfg):
             or result['blank_after_minutes'] not in BLANK_TIMEOUTS
             or result['station_layout'] not in STATION_LAYOUTS):
         raise ValueError('Nieprawidłowe ustawienia ekranu')
+    seconds = result['photo_transition_seconds']
+    # Keep fades visible at the renderer's 40 ms cadence and well below the 15 s minimum photo interval.
+    if type(seconds) not in (int, float) or not 0.1 <= seconds <= 5:
+        raise ValueError('Czas przenikania musi być liczbą od 0,1 do 5 s')
     for key in ('day_percent', 'night_percent', 'saver_day_percent', 'saver_night_percent'):
         if type(result[key]) is not int or not 1 <= result[key] <= 100:
             raise ValueError('Jasność musi być liczbą od 1 do 100%')
