@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.12 — 2026-12-13
+
+- Choose no transition or crossfade for slideshow photos from the touchscreen or web panel.
+- Set the crossfade duration in the web panel, from 0.1 to 5 seconds. The default remains 0.6 seconds.
+
 ## 1.8.11 — 2026-12-12
 
 - Make photo slideshow crossfades smoother by rendering more frequently during the transition.

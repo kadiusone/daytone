@@ -4,7 +4,7 @@ import os
 import socket
 from pathlib import Path
 
-APP_VERSION = '1.8.11'
+APP_VERSION = '1.8.12'
 MAX_PACKAGE = 16 * 1024 * 1024
 SOCKET = '/run/daytone-ota/control.sock'
 
