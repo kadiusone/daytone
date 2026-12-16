@@ -3,11 +3,10 @@ import io
 import threading
 import time
 from collections import OrderedDict
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from PIL import Image, ImageOps
 
-from .core import http_url
+from .net import fetch_cover
 
 MAX_LOGOS = 24
 LOGO_SIZE = 64
@@ -16,28 +15,8 @@ MAX_PIXELS = 4_000_000
 RETRY_SECONDS = 60
 
 
-class LogoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        http_url(newurl, https_only=True)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def load_logo(url):
-    http_url(url, https_only=True)
-    request = Request(url, headers={"User-Agent": "Daytone/1.0"})
-    deadline = time.monotonic() + 6
-    raw = bytearray()
-    with build_opener(LogoRedirect()).open(request, timeout=3) as response:
-        while True:
-            if time.monotonic() > deadline:
-                raise TimeoutError("Logo download timed out")
-            # read(n) can wait indefinitely for a full chunk from a drip-feeding server.
-            chunk = response.read1(min(16384, MAX_BYTES + 1 - len(raw)))
-            raw.extend(chunk)
-            if len(raw) > MAX_BYTES:
-                raise ValueError("Logo file too large")
-            if not chunk:
-                break
+    raw = fetch_cover(url, limit=MAX_BYTES)
     with Image.open(io.BytesIO(raw)) as source:
         if source.width * source.height > MAX_PIXELS:
             raise ValueError("Logo dimensions too large")

@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element{constructor(){this.children=[];this.attrs={};this.disabled=false;this.open=false;}append(...children){this.children.push(...children);}replaceChildren(){this.children=[];}setAttribute(k,v){this.attrs[k]=v;}querySelectorAll(){return this.children.at(-1).children.slice(0,2);}focus(){this.focused=true;}close(){this.open=false;}}
 const elements=new Map(),get=s=>{if(!elements.has(s))elements.set(s,new Element());return elements.get(s);};
-const context=vm.createContext({document:{querySelector:get,createElement:()=>new Element(),querySelectorAll:()=>[]},setTimeout:()=>1,clearTimeout:()=>{}});
+const context=vm.createContext({Blob,document:{querySelector:get,createElement:()=>new Element(),querySelectorAll:()=>[]},setTimeout:()=>1,clearTimeout:()=>{}});
 vm.runInContext(fs.readFileSync('kadius_clock/web_assets/app.js','utf8').split('async function loadSettings()')[0],context);
 (async()=>{
  await vm.runInContext(`stations={revision:7,stations:[{id:'a',name:'Alpha',url:'a'},{id:'b',name:'Beta',url:'b'},{id:'c',name:'Gamma',url:'c'}]};renderStations();`,context);

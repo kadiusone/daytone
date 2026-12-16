@@ -210,6 +210,42 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(Path(path).stat().st_mode), 0o644)
         self.assertEqual(json.loads(Path(path).read_text())["event"], "sink")
 
+    def test_status_uses_installed_application_version(self):
+        with patch('kadius_clock.ota_client.version', return_value='1.8.9-test'):
+            player = Player(self.cfg)
+            player.publish_status()
+        status = json.loads((Path(self.temp.name) / 'status.json').read_text())
+        self.assertEqual(status['version'], player.snapshot()['app_version'])
+        self.assertEqual(status['version'], '1.8.9-test')
+
+    def test_cover_retry_tracks_each_url_until_its_cooldown_expires(self):
+        player = Player(self.cfg)
+        a, b = ('https://example.com/a.png', 'https://example.com/b.png')
+        player.update(cover_url=a)
+        now = 100
+        changes = iter([(b, 101), (a, 102), (a, 160)])
+
+        def tick(_):
+            nonlocal now
+            change = next(changes, None)
+            if change is None:
+                player.stopping.set()
+            else:
+                url, now = change
+                player.update(cover_url=url)
+
+        attempts = []
+
+        def fail(url, **kwargs):
+            attempts.append((url, now))
+            raise OSError
+
+        with patch('kadius_clock.player.fetch_cover', side_effect=fail), \
+                patch('kadius_clock.player.time.monotonic', side_effect=lambda: now), \
+                patch.object(player.weather, 'update'), patch.object(player.stopping, 'wait', side_effect=tick):
+            player.resources()
+        self.assertEqual(attempts, [(a, 100), (b, 101), (a, 160)])
+
     def test_new_cover_invalidates_old_bitmap_immediately(self):
         player = Player(self.cfg)
         player.update(cover_url="https://example.com/one", art=b"old")
@@ -290,7 +326,7 @@ class ClockTests(unittest.TestCase):
             self.assertEqual(network.call_count, 1)
 
     def test_no_network_or_service_operations_in_demo(self):
-        with patch("kadius_clock.player.service") as svc, patch("kadius_clock.player.fetch") as net:
+        with patch("kadius_clock.player.service") as svc, patch("kadius_clock.player.fetch_cover") as net:
             player = Player(self.cfg, demo=True)
             player.start()
             player.submit("station", 0)
@@ -307,7 +343,7 @@ class ClockTests(unittest.TestCase):
         player = Player(self.cfg)
         player.update(cover_url="https://example.com/cover.png")
         with patch.object(player.weather, "update", return_value={}), \
-                patch("kadius_clock.player.fetch", return_value=image.getvalue()), \
+                patch("kadius_clock.player.fetch_cover", return_value=image.getvalue()), \
                 patch.object(player.stopping, "is_set", side_effect=[False, True]), \
                 patch.object(player.stopping, "wait"):
             player.resources()

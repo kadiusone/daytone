@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.13 — 2026-12-16
+
+- Harden player and station artwork downloads with public HTTPS checks, a shared deadline, and response size limits. Track player artwork retries per URL.
+- Report the running Daytone version in player status.
+- Fix the station reorder test harness to provide the browser's `Blob` global.
+
 ## 1.8.12 — 2026-12-13
 
 - Choose no transition or crossfade for slideshow photos from the touchscreen or web panel.

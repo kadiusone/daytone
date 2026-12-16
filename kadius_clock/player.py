@@ -15,7 +15,7 @@ from .preferences import (COLOR_THEME_FILE, DISPLAY_FILE, SAVER_APPEARANCE_FILE,
                           ColorTheme, Preferences, SaverAppearance, TouchscreenLanguage, defaults)
 from .mpd import MPD
 from .playback_api import serve_player
-from .net import PANEL_ENDPOINT_FILE, Weather, fetch, read_panel_url
+from .net import PANEL_ENDPOINT_FILE, Weather, fetch_cover, read_panel_url
 from .spotify import Spotify, SpotifyError, web_playback_commands
 from .stations import StationStore, StationConflict, seed_stations
 
@@ -191,7 +191,7 @@ class Player:
         state = self.snapshot()
         safe = {key: state[key] for key in ("source", "state", "title", "title_key", "artist", "artist_key", "volume", "station_id")}
         safe['wifi'] = state['wifi']
-        safe.update(updated_at=time.time(), version="1.1.0")
+        safe.update(updated_at=time.time(), version=state["app_version"])
         try:
             atomic_json(Path(self.cfg["state_dir"]) / "status.json", safe)
         except OSError:
@@ -741,7 +741,7 @@ class Player:
         from PIL import Image, ImageOps
         self.update(weather=self.weather.value)
         next_weather = 0
-        failed_cover, next_cover_retry = None, 0
+        cover_retry = {}
         while not self.stopping.is_set():
             if time.monotonic() >= next_weather:
                 next_weather = time.monotonic() + self.cfg["weather"]["interval"]
@@ -752,10 +752,11 @@ class Player:
                     next_weather = time.monotonic() + 60
             state = self.snapshot()
             cover = state["cover_url"]
-            if cover and state["art"] is None and (cover != failed_cover or time.monotonic() >= next_cover_retry):
+            if (isinstance(cover, str) and cover and state["art"] is None
+                    and time.monotonic() >= cover_retry.get(cover, 0)):
+                cover_retry.pop(cover, None)
                 try:
-                    http_url(cover, https_only=True)
-                    raw = fetch(cover, limit=4 * 1024 * 1024)
+                    raw = fetch_cover(cover, limit=4 * 1024 * 1024)
                     with Image.open(io.BytesIO(raw)) as img:
                         if img.width * img.height > 4_000_000:
                             raise ValueError("Cover dimensions too large")
@@ -768,9 +769,9 @@ class Player:
                     with self.lock:
                         if cover == self.data["cover_url"]:
                             self.data.update(art=output.getvalue(), art_color=color)
-                    failed_cover = None
                 except Exception as exc:
                     log.warning("Cover unavailable: %s", type(exc).__name__)
-                    failed_cover = cover
-                    next_cover_retry = time.monotonic() + 60
+                    cover_retry[cover] = time.monotonic() + 60
+                    if len(cover_retry) > 128:
+                        del cover_retry[next(iter(cover_retry))]
             self.stopping.wait(1)

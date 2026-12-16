@@ -1,12 +1,10 @@
-"""Bounded logo downloads, worker lifecycle and a real dripfeed regression check."""
-import http.client
+"""Gallery image bounds and worker lifecycle."""
 import io
-import socket
 import threading
 import time
 import unittest
 from unittest.mock import patch
-from urllib.request import Request
+
 from PIL import Image
 from kadius_clock import station_art as art
 
@@ -18,17 +16,8 @@ def png(size):
     Image.new('L', size).save(output, format='PNG')
     return output.getvalue()
 
-class Response(io.BytesIO):
-    read1 = io.BytesIO.read
-
-class Opener:
-    def __init__(self, raw):
-        self.raw = raw
-    def open(self, *args, **kwargs):
-        return Response(self.raw)
-
 def load(raw):
-    with patch.object(art, 'build_opener', return_value=Opener(raw)):
+    with patch.object(art, 'fetch_cover', return_value=raw):
         return art.load_logo(URL)
 
 def wait_for(predicate):
@@ -39,6 +28,11 @@ def wait_for(predicate):
         time.sleep(.005)
 
 class StationArtTests(unittest.TestCase):
+    def test_gallery_uses_the_bounded_cover_downloader(self):
+        with patch.object(art, 'fetch_cover', return_value=png((4, 2))) as download:
+            self.assertEqual(art.load_logo(URL)[0], (64, 32))
+        download.assert_called_once_with(URL, limit=art.MAX_BYTES)
+
     def test_disabled_cache_never_starts_network_worker(self):
         cache = art.LogoCache(enabled=False)
         with patch.object(art, 'load_logo') as fetch:
@@ -48,13 +42,6 @@ class StationArtTests(unittest.TestCase):
             fetch.assert_not_called()
         cache.close()
 
-    def test_download_size_boundary(self):
-        raw = png((4, 2))
-        exact = raw + b'\0' * (art.MAX_BYTES - len(raw))
-        self.assertEqual(load(exact)[0], (64, 32))
-        with self.assertRaisesRegex(ValueError, 'file too large'):
-            load(exact + b'\0')
-
     def test_pixels_and_aspect_ratio(self):
         size, pixels = load(png((160, 80)))
         self.assertEqual(size, (64, 32))
@@ -62,20 +49,6 @@ class StationArtTests(unittest.TestCase):
         self.assertEqual(load(png((2000, 2000)))[0], (64, 64))
         with self.assertRaisesRegex(ValueError, 'dimensions too large'):
             load(png((2001, 2000)))
-
-    def test_https_and_redirects(self):
-        for url in ('http://example.com/logo', 'file:///tmp/logo', 'https://user:pass@example.com/x'):
-            with self.subTest(url=url), patch.object(art, 'build_opener') as opener:
-                with self.assertRaises(ValueError):
-                    art.load_logo(url)
-                opener.assert_not_called()
-        handler = art.LogoRedirect()
-        request = Request(URL)
-        for url in ('http://example.com/x', 'file:///tmp/x', 'https://user:pass@example.com/x'):
-            with self.subTest(redirect=url), self.assertRaises(ValueError):
-                handler.redirect_request(request, None, 302, 'Found', {}, url)
-        redirected = handler.redirect_request(request, None, 302, 'Found', {}, URL + '2')
-        self.assertEqual(redirected.full_url, URL + '2')
 
     def test_visible_work_and_cache_limits(self):
         cache = art.LogoCache()
@@ -146,38 +119,6 @@ class StationArtTests(unittest.TestCase):
                     release.set()
                     cache.worker.join(2)
 
-    def test_dripfeed_respects_body_deadline(self):
-        left, right = socket.socketpair()
-        left.settimeout(.2)
-        def drip():
-            try:
-                right.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n')
-                for _ in range(30):
-                    time.sleep(.03)
-                    right.sendall(b'x')
-            except OSError:
-                pass
-            finally:
-                right.close()
-        sender = threading.Thread(target=drip, daemon=True)
-        sender.start()
-        response = http.client.HTTPResponse(left)
-        response.begin()
-        opener = Opener(b'')
-        opener.open = lambda *args, **kwargs: response
-        real_clock = time.monotonic
-        started = real_clock()
-        try:
-            # Six logical seconds = 0.3s real; socket data arrives every 0.03s.
-            with patch.object(art, 'build_opener', return_value=opener), patch.object(art.time, 'monotonic', side_effect=lambda: real_clock() * 20):
-                with self.assertRaises(TimeoutError):
-                    art.load_logo(URL)
-            elapsed = real_clock() - started
-            self.assertLess(elapsed, .65, f'Deadline was blocked inside read: {elapsed:.3f}s')
-        finally:
-            response.close()
-            left.close()
-            sender.join(2)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
