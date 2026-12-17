@@ -78,4 +78,12 @@ PALETTES = {
         inactive=(122, 127, 136), outline=(82, 86, 95),
         divider=(55, 59, 66), cover_rings=(139, 116, 76),
     ),
+    'light_blue': Palette(
+        background=(220, 231, 241), surface=(203, 217, 230),
+        text=(24, 43, 64), muted=(64, 87, 111),
+        accent=(40, 92, 152), on_accent=(246, 250, 255),
+        warning=(122, 69, 25), error=(145, 49, 64),
+        inactive=(70, 91, 112), outline=(108, 132, 156),
+        divider=(166, 185, 204), cover_rings=(146, 169, 192),
+    ),
 }

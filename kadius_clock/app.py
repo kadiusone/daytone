@@ -26,7 +26,7 @@ STATION_LAYOUTS = (("list", "Lista", 1, 5), ("tiles", "Kafelki", 3, 2), ("dense"
 
 THEME_LABELS = {
     "dark": "Ciemny", "amber": "Bursztynowy", "blue": "Niebieski", "light": "Jasny", "red": "Czerwony",
-    "purple": "Fioletowy", "gold": "Złoty",
+    "purple": "Fioletowy", "gold": "Złoty", "light_blue": "Błękitny",
 }
 DARK = PALETTES[DEFAULT_THEME]
 BG = DARK.background

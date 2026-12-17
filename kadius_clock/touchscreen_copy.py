@@ -9,6 +9,7 @@ ENGLISH = {
     "Czerwony": "Red",
     "Fioletowy": "Purple",
     "Złoty": "Gold",
+    "Błękitny": "Light Blue",
     "Nie odczytano motywu.": "Could not read the theme.",
     "Motyw zmieniono w panelu. Otwórz ponownie.": "Theme changed in the web panel. Reopen this screen.",
     "Nie zapisano motywu. Spróbuj ponownie.": "Could not save the theme. Try again.",
