@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.14 — 2026-12-18
+
+- Restart Daytone from **Display → Service** on the touchscreen without rebooting the Raspberry Pi. The optional web panel is restarted separately.
+- Document local console recovery and the [one-time restart permission for existing OTA installations](docs/OTA.md#enable-the-local-restart-control-on-an-existing-ota-installation).
+- Add a light blue touchscreen theme.
+
 ## 1.8.13 — 2026-12-16
 
 - Harden player and station artwork downloads with public HTTPS checks, a shared deadline, and response size limits. Track player artwork retries per URL.

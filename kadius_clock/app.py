@@ -5,6 +5,7 @@ import math
 import logging
 import os
 import signal
+import subprocess
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import ota_client
 from .core import (Backlight, SAVER_TIMEOUTS, is_night, load_config,
                    weather_description)
 from .palettes import DEFAULT_THEME, PALETTES
@@ -40,9 +42,39 @@ ERROR = DARK.error
 DASHBOARD_COVER = (296, 152, 200, 200)
 FULL_PLAYER_COVER = (24, 52, 328, 328)
 STATION_LIST_AREA = (28, 140, 744, 256)
+OTA_STATE = Path('/opt/daytone/state.json')
 WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
 MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
           "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
+
+
+def request_local_restart():
+    try:
+        if OTA_STATE.exists():
+            status = ota_client.request('status', socket_path=ota_client.SOCKET, timeout=2)
+            if status['busy'] or status['phase'] in ('verifying', 'starting'):
+                return "Trwa aktualizacja Daytone. Poczekaj na jej zakończenie."
+    except (OSError, ValueError, KeyError, TypeError):
+        return "Nie sprawdzono stanu aktualizacji. Użyj konsoli lokalnej."
+
+    systemctl = '/usr/bin/systemctl'
+    restart = ['sudo', '-n', systemctl, '--no-block', '--job-mode=fail', 'restart']
+    options = dict(check=True, timeout=3, capture_output=True, text=True)
+    try:
+        web = subprocess.run([systemctl, 'show', '-p', 'LoadState', '--value', 'kadius-web.service'], **options)
+        # Queue WWW first: systemd stops this process when it starts the screen restart.
+        if web.stdout.strip() == 'loaded':
+            subprocess.run([*restart, 'kadius-web.service'], **options)
+        elif web.stdout.strip() != 'not-found':
+            logging.warning("Daytone web restart skipped; unit LoadState=%r", web.stdout.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.warning("Could not queue Daytone web restart: %s", exc)
+    try:
+        subprocess.run([*restart, 'kadius-clock.service'], **options)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logging.error("Could not queue Daytone screen restart: %s", exc)
+        return "Nie zlecono restartu ekranu. Użyj konsoli lokalnej."
+    return ""
 
 
 @dataclass
@@ -106,6 +138,9 @@ class UI:
         self.settings_revision = self.preferences_document["revision"]
         self.settings_open = False
         self.settings_page = 0
+        self.restart_confirm = False
+        self.restart_deadline = None
+        self.restart_error = ""
         self.clock_draft = None
         self.clock_error = ""
         self.settings_draft = dict(self.preferences_document)
@@ -469,8 +504,11 @@ class UI:
 
     def display_preferences(self, preferences_error, busy):
         self.text(self.tr("Wygląd ekranu"), (28, 28), 28)
-        for page, label in enumerate(("Ogólne", "Jasność", "Ochrona", "Stacje")):
-            self.button((324 + page * 114, 18, 106, 48), label, "settings_page", page,
+        tabs = ("Ogólne", "Jasność", "Ochrona", "Stacje")
+        if not self.player.demo:
+            tabs += ("Serwis",)
+        for page, label in enumerate(tabs):
+            self.button((324 + page * 90, 18, 88, 48), label, "settings_page", page,
                         selected=page == self.settings_page)
         if self.settings_page == 0:
             self.text(self.tr("Wygaszacz"), (28, 94), 24)
@@ -519,7 +557,7 @@ class UI:
             self.wrapped_text(self.tr("Przesuwa obraz co minutę. Ekran może zgasnąć podczas pauzy lub po zatrzymaniu. Dotyk budzi ekran."),
                               (28, 300), 18, 744, self.palette.muted)
             self.text(self.tr("Ogranicza ryzyko powidoków; nie gwarantuje braku wypalenia."), (28, 362), 16, self.palette.muted, 744)
-        else:
+        elif self.settings_page == 3:
             brightness = ()
             self.text(self.tr("Układ stacji radiowych"), (28, 104), 24)
             descriptions = ('Lista · logo i nazwa', 'Kafelki · 6 stacji', 'Gęste kafelki · 12 stacji')
@@ -527,6 +565,10 @@ class UI:
                 self.button((28, 152 + index * 68, 744, 56), label, 'settings_station_layout', key,
                             selected=key == self.settings_draft['station_layout'])
             self.text(self.tr('Układ można też zmienić bezpośrednio na liście stacji.'), (28, 368), 18, self.palette.muted, 744)
+        else:
+            self.button((28, 104, 340, 56), "Uruchom ponownie Daytone", "restart_open")
+            self.button((28, 414, 174, 56), "Anuluj", "settings_cancel")
+            return
         for key, label, y in brightness:
             self.text(self.tr(label), (28, y + 12), 18, width=228)
             rect = self.pg.Rect(266, y, 350, 48)
@@ -1041,6 +1083,24 @@ class UI:
         busy = state["busy"] or state["audio_pending"] or state["stations_pending"]
         if self.settings_open:
             self.station_logos.request(())
+            if self.restart_confirm:
+                self.text(self.tr("Uruchom ponownie Daytone"), (28, 28), 28)
+                self.wrapped_text(self.tr("Ekran uruchomi się ponownie. Panel WWW bez adresu sieciowego może pozostać niedostępny."),
+                                  (28, 112), 24, 744)
+                if self.settings_draft != self.settings_saved:
+                    self.text(self.tr("Niezapisane zmiany zostaną odrzucone."), (28, 192), 20, self.palette.warning)
+                if self.restart_deadline is not None and tick >= self.restart_deadline:
+                    self.restart_deadline = None
+                    self.restart_error = "Ekran nadal działa. Sprawdź restart w konsoli lokalnej."
+                if self.restart_deadline is not None:
+                    self.text(self.tr("Zlecono restart ekranu…"), (28, 260), 22)
+                else:
+                    if self.restart_error:
+                        self.wrapped_text(self.tr(self.restart_error), (28, 260), 22, 744, self.palette.error)
+                    self.button((28, 414, 174, 56), "Anuluj", "restart_cancel")
+                    self.button((456, 414, 316, 56), "Uruchom ponownie", "restart_confirm", selected=True)
+                self.present()
+                return
             if self.theme_draft is not None:
                 self.display_theme_preferences(state["color_theme_error"])
             elif self.clock_draft is None:
@@ -1314,6 +1374,18 @@ class UI:
                     self.brightness_preview = None
                     self.preview_error = ""
                     self.settings_page = value
+                elif action == "restart_open" and not self.player.demo:
+                    self.restart_confirm = True
+                    self.restart_error = ""
+                    self.buttons = []
+                elif action == "restart_cancel":
+                    self.restart_confirm = False
+                    self.buttons = []
+                elif action == "restart_confirm" and self.restart_confirm and not self.player.demo:
+                    self.buttons = []
+                    self.restart_error = request_local_restart()
+                    if not self.restart_error:
+                        self.restart_deadline = time.monotonic() + 30
                 elif action == "settings_station_layout":
                     self.settings_draft['station_layout'] = value
                 elif action == "protection_enabled":

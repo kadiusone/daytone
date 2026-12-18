@@ -1,0 +1,1 @@
+kadius ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block --job-mode=fail restart kadius-clock.service, /usr/bin/systemctl --no-block --job-mode=fail restart kadius-web.service

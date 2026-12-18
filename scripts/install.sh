@@ -25,7 +25,7 @@ Install plan (no changes):
   ALSA named PCM kadius -> plug -> hw:CARD=$ALSA_CARD,DEV=0 (exclusive source switching)
   Back up managed files to /var/backups/kadius/<timestamp>
   Copy Python package to /opt/kadius, config to /etc/kadius
-  Create kadius and raspotify system users; exact start/stop sudo rules
+  Create kadius and raspotify system users; exact sudo rules for audio and local Daytone restart
   Bind MPD to loopback; disable mpd.socket and getty@tty1
   Enable MPD, Raspotify and KADIUS systemd units
   Preserve existing /etc/kadius/clock.json on repeat installs
@@ -61,7 +61,8 @@ backup() {
 for file in /etc/mpd.conf /etc/raspotify/conf /etc/asound.conf /etc/kadius/clock.json \
     /etc/kadius/asound.conf /etc/systemd/system/kadius-clock.service \
     /etc/kadius/display.env \
-    /etc/systemd/system/raspotify.service.d/kadius.conf /etc/sudoers.d/kadius-clock; do
+    /etc/systemd/system/raspotify.service.d/kadius.conf /etc/sudoers.d/kadius-clock \
+    /etc/sudoers.d/kadius-local-restart; do
     backup "$file"
 done
 systemctl is-enabled getty@tty1.service > "$BACKUP/getty-enabled.txt" 2>/dev/null || true
@@ -129,6 +130,8 @@ kadius ALL=(root) NOPASSWD: /usr/bin/systemctl start raspotify.service, /usr/bin
 EOF
 visudo -cf "$TEMP_DIR/sudoers"
 install -m 0440 "$TEMP_DIR/sudoers" /etc/sudoers.d/kadius-clock
+visudo -cf "$ROOT/deploy/kadius-local-restart.sudoers"
+install -o root -g root -m 0440 "$ROOT/deploy/kadius-local-restart.sudoers" /etc/sudoers.d/kadius-local-restart
 PYTHONPATH=/opt/kadius python3 -c 'from kadius_clock.core import load_config; load_config("/etc/kadius/clock.json")'
 if ! aplay -l | grep -qF "[$ALSA_CARD]"; then
     echo "WARNING: ALSA card $ALSA_CARD not found. Run aplay -l, configure dtparam=audio=on and reboot."

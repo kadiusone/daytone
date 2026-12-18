@@ -1,6 +1,17 @@
 """English copy for the Pygame interface. Playback metadata stays outside this table."""
 
 ENGLISH = {
+    "Serwis": "Service",
+    "Uruchom ponownie Daytone": "Restart Daytone",
+    "Uruchom ponownie": "Restart",
+    "Ekran uruchomi się ponownie. Panel WWW bez adresu sieciowego może pozostać niedostępny.":
+        "The screen will restart. The web panel may stay unavailable without a network address.",
+    "Niezapisane zmiany zostaną odrzucone.": "Unsaved changes will be discarded.",
+    "Zlecono restart ekranu…": "Screen restart requested…",
+    "Ekran nadal działa. Sprawdź restart w konsoli lokalnej.": "The screen is still running. Check the restart from the local console.",
+    "Trwa aktualizacja Daytone. Poczekaj na jej zakończenie.": "Daytone is updating. Wait for it to finish.",
+    "Nie sprawdzono stanu aktualizacji. Użyj konsoli lokalnej.": "Could not check update status. Use the local console.",
+    "Nie zlecono restartu ekranu. Użyj konsoli lokalnej.": "Could not request a screen restart. Use the local console.",
     "Motyw kolorystyczny": "Color theme",
     "Ciemny": "Dark",
     "Bursztynowy": "Amber",

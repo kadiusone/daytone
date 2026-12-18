@@ -39,7 +39,7 @@ ProtectSystem=full
 MemoryHigh=180M
 MemoryMax=256M
 TasksMax=32
-# The two exact sudo systemctl operations need setuid; NoNewPrivileges is intentionally unset.
+# The exact audio and local restart sudo commands need setuid; NoNewPrivileges is intentionally unset.
 
 [Install]
 WantedBy=multi-user.target

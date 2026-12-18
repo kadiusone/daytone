@@ -279,9 +279,17 @@ class OtaTests(unittest.TestCase):
         build = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/build-release.py'))['build']
         destination = Path(self.temp.name) / 'release.daytone'
         build('1.2.0', self.key, self.public, destination, OPENSSL)
-        _, manifest, files, *_ = verify_package(destination.read_bytes(), self.public, OPENSSL)
+        package = destination.read_bytes()
+        identifier, _, files, *_ = verify_package(package, self.public, OPENSSL)
         self.assertTrue(REQUIRED <= files.keys())
         self.assertNotIn('signing.pem', ''.join(files))
+        self.assertIn(b'def request_local_restart', files['kadius_clock/app.py'])
+        self.assertFalse(any('sudoers' in name for name in files))
+        self.updater.timeout = 4
+        self.updater.run('install', package)
+        self.assertEqual(self.updater.state()['current'], identifier)
+        self.assertEqual(self.updater.state()['previous'], self.old.name)
+        self.assertEqual((self.root / 'current/kadius_clock/app.py').read_bytes(), files['kadius_clock/app.py'])
 
     def test_socket_protocol_busy_guard_partial_upload_and_peer_denial(self):
         path = str(Path(self.temp.name) / 'control.sock')

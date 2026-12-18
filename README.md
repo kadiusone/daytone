@@ -85,6 +85,18 @@ Use **Device → App updates** with a signed `.daytone` package after the one-ti
 
 For installs without OTA, back up your configuration and data before rerunning the base and web installers from the intended tag. Installer backups live in `/var/backups/kadius/`. The [verification guide](docs/VERIFICATION.md) lists checks to perform after a release or a restore.
 
+### Restart Daytone locally
+
+On the touchscreen, open **Display → Service → Restart Daytone** (**Ekran → Serwis → Uruchom ponownie Daytone**) and confirm. This restarts the display without rebooting the Pi. If the optional web panel is installed, Daytone also requests its restart separately. The display does not wait for the panel to start. Without the configured network address the panel can stay unavailable; the restart request does not verify web access. Wait for any OTA update to finish before restarting.
+
+If touch is frozen, attach a USB keyboard, switch to the second console with **Ctrl+Alt+F2** and sign in as the Pi administrator. Restart just the display first:
+
+```sh
+sudo systemctl restart kadius-clock.service
+```
+
+Switch back to the display with **Ctrl+Alt+F1**. If the optional panel is installed, run `sudo systemctl restart kadius-web.service` separately, after its network address is available. If either unit fails, inspect `sudo journalctl -b -u kadius-clock.service` or `sudo journalctl -b -u kadius-web.service`. If systemd reports `start-limit-hit`, wait for the start-limit interval to pass and retry; after resolving the cause, an administrator can also clear the limit for the affected unit only (e.g. `sudo systemctl reset-failed kadius-clock.service`) and retry. Do not restart during an OTA transition; see the [OTA recovery guide](docs/OTA.md#recover-through-ssh) if an update was interrupted.
+
 ### Configuration notes
 
 - The default audio card is `Headphones`. Use `--alsa-card CARD_ID` with the installer if your analog card reports a different ID.

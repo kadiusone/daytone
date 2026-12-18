@@ -4,7 +4,7 @@ import os
 import socket
 from pathlib import Path
 
-APP_VERSION = '1.8.13'
+APP_VERSION = '1.8.14'
 MAX_PACKAGE = 16 * 1024 * 1024
 SOCKET = '/run/daytone-ota/control.sock'
 
@@ -21,11 +21,11 @@ def version(default=APP_VERSION):
         return default
 
 
-def request(operation, package=b'', socket_path=SOCKET, expected=None):
+def request(operation, package=b'', socket_path=SOCKET, expected=None, *, timeout=30):
     if operation not in ('status', 'install', 'rollback') or len(package) > MAX_PACKAGE:
         raise ValueError('Nieprawidłowe żądanie aktualizacji')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(30)
+        connection.settimeout(timeout)
         connection.connect(socket_path)
         header = json.dumps(dict(operation=operation, size=len(package), expected=expected)).encode() + b'\n'
         connection.sendall(header)

@@ -23,6 +23,17 @@ The installer makes a backup under `/var/backups/kadius/`, sets up the systemd u
 
 The updater verifies the Ed25519 signature and payload hashes and checks the screen and web service after restart. It returns to the previous release if the new one fails the startup check. A systemd recovery unit restores the previous release after an interrupted transition. Hardware touch and playback should be checked separately.
 
+### Enable the local restart control on an existing OTA installation
+
+The signed application package cannot change sudoers. If your original base installer predates the local restart control, install its separate policy once from the trusted source checkout matching the new release. Run as the Pi administrator from that checkout, when no OTA operation is running:
+
+```sh
+sudo visudo -cf deploy/kadius-local-restart.sudoers &&
+  sudo install -o root -g root -m 0440 deploy/kadius-local-restart.sudoers /etc/sudoers.d/kadius-local-restart
+```
+
+Then install the signed application package through **Device → App updates** with both services reachable. Do not rerun the base or OTA installer on an installation already using OTA. The policy does not replace the existing audio rules or change the service units. If the application has already been updated, the policy takes effect immediately; a reinstall is not needed. See [the local console fallback](../README.md#restart-daytone-locally) if the touchscreen is unavailable.
+
 ## Build packages for a self-managed device
 
 Use OpenSSL 3 and keep the private signing key outside the repository with mode 0600. Make a private backup. Only the public key goes to the Pi. A self-managed device will accept updates signed by its configured key.
