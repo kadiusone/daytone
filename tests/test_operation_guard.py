@@ -76,6 +76,20 @@ class OperationGuardTests(unittest.TestCase):
     def req(self, operation, data=b'', **opts):
         return request(operation, data, socket_path=self.path, **opts)
 
+    def assert_mutations_refused(self, reason):
+        # Read the install refusal before sending a body. The server may
+        # close immediately, which would race a real client's second write.
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(8)
+            client.connect(self.path)
+            client.sendall(b'{"operation":"install","size":3,"expected":null}\n')
+            with client.makefile('rb') as reply:
+                refused = json.loads(reply.readline())
+        self.assertRegex(refused['error'], reason)
+        self.assertNotIn('accepted', refused)
+        with self.assertRaisesRegex(ValueError, reason):
+            self.req('rollback', expected='previous')
+
     def wait_idle(self, want=True):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
@@ -146,19 +160,7 @@ class OperationGuardTests(unittest.TestCase):
                 try:
                     self.assertTrue(entered.wait(5))
                     self.assertTrue(self.req('status')['busy'])
-                    # The server must reject before reading a payload. Send
-                    # only its header so the refusal is observable even if the
-                    # server closes before a real client sends the body.
-                    with socket.socket(socket.AF_UNIX) as client:
-                        client.settimeout(8)
-                        client.connect(self.path)
-                        client.sendall(b'{"operation":"install","size":3,"expected":null}\n')
-                        with client.makefile('rb') as reply:
-                            refused = json.loads(reply.readline())
-                    self.assertRegex(refused['error'], 'w toku')
-                    self.assertNotIn('accepted', refused)
-                    with self.assertRaisesRegex(ValueError, 'w toku'):
-                        self.req('rollback', expected='previous')
+                    self.assert_mutations_refused('w toku')
                     self.assertEqual(self.updater.state()['current'], 'current')
                 finally:
                     finish.set()
@@ -198,9 +200,7 @@ class OperationGuardTests(unittest.TestCase):
         self.assertTrue(status['operation_uncertain'])
         self.assertFalse(status['can_rollback'])
         self.assertIn('until reboot', result)
-        for operation, data in [('install', b'bad'), ('rollback', b'')]:
-            with self.assertRaisesRegex(ValueError, 'restart systemu'):
-                self.req(operation, data, expected='previous')
+        self.assert_mutations_refused('restart systemu')
         for action in ('restart', 'reconnect'):
             self.assertIn('reboot', self.outcome(*self.launch(action)))
         self.assertEqual(self.updater.state()['current'], 'current')
