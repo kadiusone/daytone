@@ -35,6 +35,11 @@ for unit in kadius-clock kadius-web; do
 done
 rollback() {
  trap - ERR
+ if [[ -e /opt/daytone/operation.uncertain || -L /opt/daytone/operation.uncertain ]]; then
+  echo "Nie potwierdzono zakończenia operacji systemowej. Zachowano stan i kopię: $BACKUP" >&2
+  echo 'Sprawdź dziennik i uruchom Pi ponownie z lokalnej konsoli przed odzyskiwaniem OTA.' >&2
+  exit 1
+ fi
  systemctl stop daytone-ota kadius-clock kadius-web || true
  if [[ -L /opt/kadius/kadius_clock ]]; then
   rm /opt/kadius/kadius_clock

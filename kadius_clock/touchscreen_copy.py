@@ -9,9 +9,21 @@ ENGLISH = {
     "Niezapisane zmiany zostaną odrzucone.": "Unsaved changes will be discarded.",
     "Zlecono restart ekranu…": "Screen restart requested…",
     "Ekran nadal działa. Sprawdź restart w konsoli lokalnej.": "The screen is still running. Check the restart from the local console.",
-    "Trwa aktualizacja Daytone. Poczekaj na jej zakończenie.": "Daytone is updating. Wait for it to finish.",
+    "Trwa aktualizacja lub inna akcja serwisowa Daytone. Poczekaj na jej zakończenie.": "An update or another Daytone service action is running. Wait for it to finish.",
     "Nie sprawdzono stanu aktualizacji. Użyj konsoli lokalnej.": "Could not check update status. Use the local console.",
-    "Nie zlecono restartu ekranu. Użyj konsoli lokalnej.": "Could not request a screen restart. Use the local console.",
+    "Trwa zlecanie restartu…": "Requesting a restart…",
+    "Nie przyjęto restartu. Sprawdź instalację i uprawnienia w konsoli lokalnej.":
+        "Restart was not accepted. Check installation and permissions from the local console.",
+    "Nie potwierdzono wyniku. Sprawdź dziennik w konsoli lokalnej.":
+        "The outcome could not be confirmed. Check the journal from the local console.",
+    "Połącz ponownie Wi-Fi": "Reconnect Wi-Fi",
+    "Najpierw zapiszemy stan sieci w dzienniku. Wi-Fi na chwilę się rozłączy; panel WWW nie jest potrzebny.":
+        "The network state will be logged first. Wi-Fi will briefly disconnect; the web panel is not required.",
+    "Trwa ponowne łączenie Wi-Fi…": "Reconnecting Wi-Fi…",
+    "Profil Wi-Fi aktywowany. Dostęp do internetu nie został sprawdzony.":
+        "Wi-Fi profile activated. Internet access was not checked.",
+    "Nie zakończono ponownego łączenia. Sprawdź uprawnienia i dziennik w konsoli lokalnej.":
+        "Reconnection did not complete. Check permissions and the journal from the local console.",
     "Motyw kolorystyczny": "Color theme",
     "Ciemny": "Dark",
     "Bursztynowy": "Amber",

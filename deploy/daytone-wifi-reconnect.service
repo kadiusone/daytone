@@ -1,0 +1,15 @@
+[Unit]
+Description=Daytone local wlan0 reconnect request
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/daytone-local/recovery reconnect
+TimeoutStartSec=infinity
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=-/opt/daytone
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal

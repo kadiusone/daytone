@@ -25,6 +25,8 @@ The updater verifies the Ed25519 signature and payload hashes and checks the scr
 
 ### Enable the local restart control on an existing OTA installation
 
+The legacy policy below applies to **1.8.14** only. For **1.8.15**, use the [separate recovery installer and updater migration](LOCAL-RECOVERY.md) instead.
+
 The signed application package cannot change sudoers. If your original base installer predates the local restart control, install its separate policy once from the trusted source checkout matching the new release. Run as the Pi administrator from that checkout, when no OTA operation is running:
 
 ```sh
@@ -57,6 +59,8 @@ The builder packages paths from `kadius_clock/` that match the application runti
 ## Recover through SSH
 
 If the panel is down, inspect `/opt/daytone/state.json` and the updater logs first. `recover` completes recovery of an interrupted transition. `rollback` deliberately restores the saved previous release. Running rollback after successful automatic recovery can switch back to the release you just left.
+
+If the updater reports an unconfirmed operation, do not bypass the lock. See [local recovery](LOCAL-RECOVERY.md); reboot from the local console to let boot recovery run.
 
 ```sh
 sudo journalctl -b -u daytone-ota -u daytone-ota-recover

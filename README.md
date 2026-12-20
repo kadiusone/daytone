@@ -87,7 +87,7 @@ For installs without OTA, back up your configuration and data before rerunning t
 
 ### Restart Daytone locally
 
-On the touchscreen, open **Display → Service → Restart Daytone** (**Ekran → Serwis → Uruchom ponownie Daytone**) and confirm. This restarts the display without rebooting the Pi. If the optional web panel is installed, Daytone also requests its restart separately. The display does not wait for the panel to start. Without the configured network address the panel can stay unavailable; the restart request does not verify web access. Wait for any OTA update to finish before restarting.
+On the touchscreen, open **Display → Service → Restart Daytone** (**Ekran → Serwis → Uruchom ponownie Daytone**) and confirm. This requests a display restart without rebooting the Pi. If the optional web panel is installed, Daytone also requests its restart; the display does not depend on the panel starting. Restart acknowledgement does not verify web access. In 1.8.15, **Restart Daytone** and **Reconnect Wi-Fi** require the [separate host setup](docs/LOCAL-RECOVERY.md) and cannot run during an OTA operation.
 
 If touch is frozen, attach a USB keyboard, switch to the second console with **Ctrl+Alt+F2** and sign in as the Pi administrator. Restart just the display first:
 

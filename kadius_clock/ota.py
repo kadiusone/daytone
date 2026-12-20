@@ -4,6 +4,7 @@ No imports from the mutable application, uploaded commands or uploaded paths.
 The wire protocol accepts bytes, never a user-selected filesystem path.
 """
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -120,9 +121,30 @@ class Updater:
         self.releases = self.root / 'releases'
         self.journal = self.root / 'state.json'
         self.openssl, self.timeout = openssl, timeout
-        self.restart = restart or restart_services
+        self.restart = restart or self.restart_services
         self.healthy = healthy or healthy_services
-        self.lock = threading.Lock()
+        self.lock_path = self.root / 'operation.lock'
+        self.uncertain_path = self.root / 'operation.uncertain'
+
+    def operation_uncertain(self):
+        try:
+            previous_boot = self.uncertain_path.readlink()
+        except FileNotFoundError:
+            return False
+        return str(previous_boot) == Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+    def claim(self, *, inspect=False):
+        lock = os.fdopen(os.open(self.lock_path, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'rb')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not inspect and self.operation_uncertain():
+                raise UpdateError('Nie potwierdzono zakończenia operacji. Wymagany restart systemu.')
+        except (OSError, UpdateError) as exc:
+            lock.close()
+            if isinstance(exc, BlockingIOError):
+                raise UpdateError('Inna operacja serwisowa jest już w toku.') from exc
+            raise
+        return lock
 
     def state(self):
         return json.loads(self.journal.read_text())
@@ -145,10 +167,33 @@ class Updater:
         sync_directory(self.root)
 
     def status(self):
+        uncertain = False
+        try:
+            with self.claim(inspect=True):
+                busy = uncertain = self.operation_uncertain()
+        except UpdateError:
+            busy = True
         state = self.state()
         return dict(available=True, current=state['current'], previous=state.get('previous'),
-                    phase=state.get('phase', 'idle'), message=state.get('message', ''),
-                    busy=self.lock.locked(), can_rollback=bool(state.get('previous')) and not self.lock.locked())
+                    phase=state.get('phase', 'idle'),
+                    message=('Nie potwierdzono zakończenia operacji. Wymagany restart systemu.'
+                             if uncertain else state.get('message', '')),
+                    busy=busy, can_rollback=bool(state.get('previous')) and not busy,
+                    operation_lock=2, needs_recovery=bool(state.get('pending')), operation_uncertain=uncertain)
+
+    def restart_services(self):
+        units = ['kadius-clock.service', 'kadius-web.service']
+        subprocess.run(['systemctl', 'reset-failed', *units], check=True, capture_output=True, timeout=45)
+        # A systemd job can survive the subprocess or worker; arm before dispatch.
+        self.uncertain_path.unlink(missing_ok=True)
+        self.uncertain_path.symlink_to(Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+        try:
+            subprocess.run(['systemctl', 'restart', *units], check=True, capture_output=True, timeout=45)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print('daytone-ota: systemd restart not confirmed; OTA and local actions blocked until reboot',
+                  file=sys.stderr, flush=True)
+            raise UpdateError('Nie potwierdzono restartu usług. Wymagany restart systemu.') from exc
+        self.uncertain_path.unlink()
 
     def recover(self):
         """Called before either application service starts on every boot."""
@@ -231,6 +276,8 @@ class Updater:
                 time.sleep(1)
             raise UpdateError('Nowa wersja nie potwierdziła gotowości ekranu i panelu.')
         except Exception:
+            if self.operation_uncertain():
+                raise  # Leave the pending transition for boot recovery.
             self.point_to(old)
             # Keep pending until the restore succeeds. Boot recovery can retry it.
             self.restart()
@@ -257,13 +304,6 @@ class Updater:
             state.update(phase='error', message=str(exc) if isinstance(exc, UpdateError)
                          else 'Aktualizacja zatrzymana. Sprawdź usługę aktualizatora.')
             save_json(self.journal, state)
-
-
-def restart_services():
-    # Return from the HTTP upload before the worker restarts its caller.
-    for action in ('reset-failed', 'restart'):
-        subprocess.run(['systemctl', action, 'kadius-clock.service', 'kadius-web.service'],
-                       check=True, capture_output=True, timeout=45)
 
 
 def bounded_json(path):
@@ -321,7 +361,7 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(30)
         updater = self.server.updater
-        acquired = False
+        lock = None
         try:
             uid = peer_uid(self.connection)
             if uid not in (0, self.server.allowed_uid):
@@ -338,9 +378,7 @@ class Handler(socketserver.StreamRequestHandler):
             if operation == 'status':
                 result = updater.status()
             else:
-                acquired = updater.lock.acquire(blocking=False)
-                if not acquired:
-                    raise UpdateError('Inna aktualizacja jest już w toku.')
+                lock = updater.claim()
                 if operation == 'rollback' and command['expected'] != updater.state().get('previous'):
                     raise UpdateError('Poprzednia wersja zmieniła się. Odczytaj stan ponownie.')
                 data = self.rfile.read(size)
@@ -350,20 +388,18 @@ class Handler(socketserver.StreamRequestHandler):
                 # Send the acknowledgement before restarting the HTTP service.
                 self.wfile.write(json.dumps(result).encode() + b'\n')
                 self.wfile.flush()
-                def work():
-                    try:
+                def work(lease):
+                    with lease:
                         time.sleep(2)
                         updater.run(operation, data)
-                    finally:
-                        updater.lock.release()
-                threading.Thread(target=work, daemon=False).start()
-                acquired = False  # Worker now owns the lock.
+                threading.Thread(target=work, args=(lock,), daemon=False).start()
+                lock = None  # Worker now owns the open file description.
                 return
         except (OSError, ValueError, KeyError, TypeError) as exc:
             result = dict(error=str(exc) if isinstance(exc, UpdateError) else 'Nieprawidłowe żądanie aktualizacji.')
         finally:
-            if acquired:
-                updater.lock.release()
+            if lock is not None:
+                lock.close()
         self.wfile.write(json.dumps(result).encode() + b'\n')
 
 
@@ -410,7 +446,6 @@ def main():
     if args.operation == 'install' and args.package is None:
         parser.error('Podaj --package.')
     # Serialize the daemon, boot recovery and administrator CLI, across processes.
-    import fcntl
     updater.root.mkdir(parents=True, exist_ok=True, mode=0o755)
     guard = os.fdopen(os.open(str(updater.root / 'worker.lock'),
                              os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'w')
@@ -418,22 +453,28 @@ def main():
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         parser.error('Aktualizator już działa. Użyj panelu lub najpierw zatrzymaj daytone-ota.')
-    if args.operation == 'bootstrap':
-        bootstrap(updater, Path('/opt/kadius/kadius_clock'))
-    elif args.operation == 'recover':
-        updater.recover()
-    elif args.operation in ('install', 'rollback'):
-        if args.package and args.package.stat().st_size > MAX_PACKAGE:
-            parser.error('Paczka przekracza 16 MiB.')
-        updater.run(args.operation, args.package.read_bytes() if args.package else b'')
-        if updater.state().get('phase') != 'success':
-            raise SystemExit(updater.state().get('message', 'Aktualizacja nieudana.'))
+    if args.operation != 'serve':
+        try:
+            with updater.claim():
+                if args.operation == 'bootstrap':
+                    bootstrap(updater, Path('/opt/kadius/kadius_clock'))
+                elif args.operation == 'recover':
+                    updater.recover()
+                else:
+                    if args.package and args.package.stat().st_size > MAX_PACKAGE:
+                        parser.error('Paczka przekracza 16 MiB.')
+                    updater.run(args.operation, args.package.read_bytes() if args.package else b'')
+                    if updater.state().get('phase') != 'success':
+                        raise SystemExit(updater.state().get('message', 'Aktualizacja nieudana.'))
+        except UpdateError as exc:
+            parser.error(str(exc))
     else:
         import pwd
-        if updater.state().get('pending'):
+        if updater.state().get('pending') and not updater.operation_uncertain():
             # A worker crash can restart this service without rebooting the Pi.
-            updater.recover()
-            updater.restart()
+            with updater.claim():
+                updater.recover()
+                updater.restart()
         account = pwd.getpwnam('kadius')
         path = Path('/run/daytone-ota/control.sock')
         path.unlink(missing_ok=True)

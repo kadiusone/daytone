@@ -6,6 +6,7 @@ import logging
 import os
 import signal
 import subprocess
+import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -42,39 +43,49 @@ ERROR = DARK.error
 DASHBOARD_COVER = (296, 152, 200, 200)
 FULL_PLAYER_COVER = (24, 52, 328, 328)
 STATION_LIST_AREA = (28, 140, 744, 256)
-OTA_STATE = Path('/opt/daytone/state.json')
+RECOVERY_HELPER = Path('/usr/local/lib/daytone-local/recovery')
 WEEKDAYS = ("Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela")
 MONTHS = ("stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca",
           "lipca", "sierpnia", "września", "października", "listopada", "grudnia")
 
 
-def request_local_restart():
+def request_service_action(action):
     try:
-        if OTA_STATE.exists():
-            status = ota_client.request('status', socket_path=ota_client.SOCKET, timeout=2)
-            if status['busy'] or status['phase'] in ('verifying', 'starting'):
-                return "Trwa aktualizacja Daytone. Poczekaj na jej zakończenie."
+        with RECOVERY_HELPER.open('rb') as helper:
+            helper.readline(80)
+            if helper.readline(80) != b'# daytone-operation-lock-v2\n':
+                raise ValueError('old recovery helper')
+        status = ota_client.request('status', socket_path=ota_client.SOCKET, timeout=2)
+        if status.get('operation_lock') == 2 and status.get('operation_uncertain') is True:
+            return "Nie potwierdzono wyniku. Sprawdź dziennik w konsoli lokalnej."
+        if status['operation_lock'] != 2 or status['needs_recovery'] is not False or type(status['busy']) is not bool:
+            raise ValueError('OTA operation lock unavailable')
+        if status['busy']:
+            return "Trwa aktualizacja lub inna akcja serwisowa Daytone. Poczekaj na jej zakończenie."
     except (OSError, ValueError, KeyError, TypeError):
         return "Nie sprawdzono stanu aktualizacji. Użyj konsoli lokalnej."
 
-    systemctl = '/usr/bin/systemctl'
-    restart = ['sudo', '-n', systemctl, '--no-block', '--job-mode=fail', 'restart']
-    options = dict(check=True, timeout=3, capture_output=True, text=True)
+    command = ['/usr/bin/sudo', '-n', '/usr/bin/systemctl']
+    if action == 'restart':
+        command += ['--no-block', '--job-mode=fail', 'start', 'daytone-local-restart.service']
+    elif action == 'wifi':
+        command += ['--job-mode=fail', 'start', 'daytone-wifi-reconnect.service']
+    else:
+        raise ValueError('unknown local service action')
     try:
-        web = subprocess.run([systemctl, 'show', '-p', 'LoadState', '--value', 'kadius-web.service'], **options)
-        # Queue WWW first: systemd stops this process when it starts the screen restart.
-        if web.stdout.strip() == 'loaded':
-            subprocess.run([*restart, 'kadius-web.service'], **options)
-        elif web.stdout.strip() != 'not-found':
-            logging.warning("Daytone web restart skipped; unit LoadState=%r", web.stdout.strip())
+        subprocess.run(command, check=True, timeout=3 if action == 'restart' else 70, capture_output=True)
+    except subprocess.TimeoutExpired:
+        return "Nie potwierdzono wyniku. Sprawdź dziennik w konsoli lokalnej."
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM):
+            return "Nie potwierdzono wyniku. Sprawdź dziennik w konsoli lokalnej."
     except (OSError, subprocess.SubprocessError) as exc:
-        logging.warning("Could not queue Daytone web restart: %s", exc)
-    try:
-        subprocess.run([*restart, 'kadius-clock.service'], **options)
-    except (OSError, subprocess.SubprocessError) as exc:
-        logging.error("Could not queue Daytone screen restart: %s", exc)
-        return "Nie zlecono restartu ekranu. Użyj konsoli lokalnej."
-    return ""
+        logging.warning("Local Daytone service action failed: %s", type(exc).__name__)
+    else:
+        return ""
+    if action == 'restart':
+        return "Nie przyjęto restartu. Sprawdź instalację i uprawnienia w konsoli lokalnej."
+    return "Nie zakończono ponownego łączenia. Sprawdź uprawnienia i dziennik w konsoli lokalnej."
 
 
 @dataclass
@@ -138,9 +149,11 @@ class UI:
         self.settings_revision = self.preferences_document["revision"]
         self.settings_open = False
         self.settings_page = 0
-        self.restart_confirm = False
-        self.restart_deadline = None
-        self.restart_error = ""
+        self.service_action = None
+        self.service_job = None
+        self.service_deadline = None
+        self.service_message = ""
+        self.service_done = False
         self.clock_draft = None
         self.clock_error = ""
         self.settings_draft = dict(self.preferences_document)
@@ -566,7 +579,8 @@ class UI:
                             selected=key == self.settings_draft['station_layout'])
             self.text(self.tr('Układ można też zmienić bezpośrednio na liście stacji.'), (28, 368), 18, self.palette.muted, 744)
         else:
-            self.button((28, 104, 340, 56), "Uruchom ponownie Daytone", "restart_open")
+            self.button((28, 104, 400, 56), "Uruchom ponownie Daytone", "restart_open")
+            self.button((28, 176, 400, 56), "Połącz ponownie Wi-Fi", "wifi_reconnect_open")
             self.button((28, 414, 174, 56), "Anuluj", "settings_cancel")
             return
         for key, label, y in brightness:
@@ -1083,22 +1097,31 @@ class UI:
         busy = state["busy"] or state["audio_pending"] or state["stations_pending"]
         if self.settings_open:
             self.station_logos.request(())
-            if self.restart_confirm:
-                self.text(self.tr("Uruchom ponownie Daytone"), (28, 28), 28)
-                self.wrapped_text(self.tr("Ekran uruchomi się ponownie. Panel WWW bez adresu sieciowego może pozostać niedostępny."),
-                                  (28, 112), 24, 744)
-                if self.settings_draft != self.settings_saved:
+            if self.service_action:
+                restart = self.service_action == 'restart'
+                title = "Uruchom ponownie Daytone" if restart else "Połącz ponownie Wi-Fi"
+                note = ("Ekran uruchomi się ponownie. Panel WWW bez adresu sieciowego może pozostać niedostępny."
+                        if restart else "Najpierw zapiszemy stan sieci w dzienniku. Wi-Fi na chwilę się rozłączy; panel WWW nie jest potrzebny.")
+                self.text(self.tr(title), (28, 28), 28)
+                self.wrapped_text(self.tr(note), (28, 112), 24, 744)
+                if restart and self.settings_draft != self.settings_saved:
                     self.text(self.tr("Niezapisane zmiany zostaną odrzucone."), (28, 192), 20, self.palette.warning)
-                if self.restart_deadline is not None and tick >= self.restart_deadline:
-                    self.restart_deadline = None
-                    self.restart_error = "Ekran nadal działa. Sprawdź restart w konsoli lokalnej."
-                if self.restart_deadline is not None:
+                if self.service_deadline is not None and tick >= self.service_deadline:
+                    self.service_deadline = None
+                    self.service_done = False
+                    self.service_message = "Ekran nadal działa. Sprawdź restart w konsoli lokalnej."
+                if self.service_job and self.service_job.is_alive():
+                    self.text(self.tr("Trwa zlecanie restartu…" if restart else "Trwa ponowne łączenie Wi-Fi…"), (28, 260), 22)
+                elif self.service_deadline is not None:
                     self.text(self.tr("Zlecono restart ekranu…"), (28, 260), 22)
                 else:
-                    if self.restart_error:
-                        self.wrapped_text(self.tr(self.restart_error), (28, 260), 22, 744, self.palette.error)
-                    self.button((28, 414, 174, 56), "Anuluj", "restart_cancel")
-                    self.button((456, 414, 316, 56), "Uruchom ponownie", "restart_confirm", selected=True)
+                    if self.service_message:
+                        self.wrapped_text(self.tr(self.service_message), (28, 260), 22, 744,
+                                          self.palette.text if self.service_done else self.palette.error)
+                    self.button((28, 414, 174, 56), "Gotowe" if self.service_done else "Anuluj", "restart_cancel")
+                    if not self.service_done:
+                        self.button((376, 414, 396, 56), "Uruchom ponownie" if restart else title,
+                                    'restart_confirm' if restart else 'wifi_reconnect_confirm', selected=True)
                 self.present()
                 return
             if self.theme_draft is not None:
@@ -1263,6 +1286,15 @@ class UI:
                         and self.player.seek_position(live["playback_progress"], (*identity, 0)) is not None):
                     self.player.submit("seek", self.seek_target(rect, identity, position[0]))
 
+    def run_service_action(self, action):
+        self.service_message = request_service_action(action)
+        self.service_done = not self.service_message
+        if self.service_done:
+            if action == 'restart':
+                self.service_deadline = time.monotonic() + 30
+            else:
+                self.service_message = "Profil Wi-Fi aktywowany. Dostęp do internetu nie został sprawdzony."
+
     def touch(self, position, *, pointer_id=None):
         tick = time.monotonic()
         self.last_touch = tick
@@ -1374,18 +1406,19 @@ class UI:
                     self.brightness_preview = None
                     self.preview_error = ""
                     self.settings_page = value
-                elif action == "restart_open" and not self.player.demo:
-                    self.restart_confirm = True
-                    self.restart_error = ""
+                elif action in ("restart_open", "wifi_reconnect_open") and not self.player.demo:
+                    self.service_action = 'restart' if action == 'restart_open' else 'wifi'
+                    self.service_message = ""
+                    self.service_done = False
                     self.buttons = []
                 elif action == "restart_cancel":
-                    self.restart_confirm = False
+                    self.service_action = None
                     self.buttons = []
-                elif action == "restart_confirm" and self.restart_confirm and not self.player.demo:
+                elif (not self.player.demo and self.service_action and
+                      action == ('restart_confirm' if self.service_action == 'restart' else 'wifi_reconnect_confirm')):
                     self.buttons = []
-                    self.restart_error = request_local_restart()
-                    if not self.restart_error:
-                        self.restart_deadline = time.monotonic() + 30
+                    self.service_job = threading.Thread(target=self.run_service_action, args=(self.service_action,), daemon=True)
+                    self.service_job.start()
                 elif action == "settings_station_layout":
                     self.settings_draft['station_layout'] = value
                 elif action == "protection_enabled":

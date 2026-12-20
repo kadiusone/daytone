@@ -741,15 +741,26 @@ class Player:
         from PIL import Image, ImageOps
         self.update(weather=self.weather.value)
         next_weather = 0
+        weather_failed = False
         cover_retry = {}
         while not self.stopping.is_set():
             if time.monotonic() >= next_weather:
                 next_weather = time.monotonic() + self.cfg["weather"]["interval"]
                 try:
                     self.update(weather=self.weather.update())
+                    weather_failed = False
                 except Exception as exc:
                     log.warning("Weather unavailable: %s", type(exc).__name__)
                     next_weather = time.monotonic() + 60
+                    if not weather_failed:
+                        weather_failed = True
+                        try:
+                            subprocess.run(['/usr/local/lib/daytone-local/recovery', 'probe', 'weather-first-failure'],
+                                           timeout=18, check=True)
+                        except FileNotFoundError:
+                            pass  # The host-side diagnostics are optional and installed outside OTA.
+                        except (OSError, subprocess.SubprocessError) as probe_error:
+                            log.warning("Wi-Fi probe unavailable: %s", type(probe_error).__name__)
             state = self.snapshot()
             cover = state["cover_url"]
             if (isinstance(cover, str) and cover and state["art"] is None

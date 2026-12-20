@@ -283,8 +283,10 @@ class OtaTests(unittest.TestCase):
         identifier, _, files, *_ = verify_package(package, self.public, OPENSSL)
         self.assertTrue(REQUIRED <= files.keys())
         self.assertNotIn('signing.pem', ''.join(files))
-        self.assertIn(b'def request_local_restart', files['kadius_clock/app.py'])
-        self.assertFalse(any('sudoers' in name for name in files))
+        self.assertIn(b'daytone-local-restart.service', files['kadius_clock/app.py'])
+        self.assertIn(b'daytone-wifi-reconnect.service', files['kadius_clock/app.py'])
+        self.assertIn(b'weather-first-failure', files['kadius_clock/player.py'])
+        self.assertTrue(all(name.startswith('kadius_clock/') for name in files))
         self.updater.timeout = 4
         self.updater.run('install', package)
         self.assertEqual(self.updater.state()['current'], identifier)
@@ -305,7 +307,7 @@ class OtaTests(unittest.TestCase):
                     connection.sendall(b'{"operation":"install","size":10,"expected":null}\n123')
                     connection.shutdown(socket.SHUT_WR)
                     self.assertIn(b'error', connection.recv(8192))
-                self.assertFalse(self.updater.lock.locked())
+                self.assertFalse(self.updater.status()['busy'])
                 with patch('kadius_clock.ota.peer_uid', return_value=999):
                     # A denied peer is rejected before reading any request bytes.
                     with socket.socket(socket.AF_UNIX) as connection:
@@ -316,7 +318,7 @@ class OtaTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'w toku'):
                     request('rollback', socket_path=path, expected=self.old.name)
                 deadline = time.monotonic() + 10
-                while self.updater.lock.locked() and time.monotonic() < deadline:
+                while self.updater.status()['busy'] and time.monotonic() < deadline:
                     time.sleep(.05)
                 self.assertEqual(request('status', socket_path=path)['phase'], 'success')
                 with self.assertRaisesRegex(ValueError, 'zmieniła'):

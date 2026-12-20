@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.15 — 2026-12-20
+
+- Add manual `wlan0` recovery and local outage diagnostics on Raspberry Pi.
+- Coordinate touchscreen recovery actions with the host OTA updater. Existing installations require the separate host migration before enabling these actions.
+
 ## 1.8.14 — 2026-12-18
 
 - Restart Daytone from **Display → Service** on the touchscreen without rebooting the Raspberry Pi. The optional web panel is restarted separately.
