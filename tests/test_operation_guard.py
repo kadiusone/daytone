@@ -146,9 +146,19 @@ class OperationGuardTests(unittest.TestCase):
                 try:
                     self.assertTrue(entered.wait(5))
                     self.assertTrue(self.req('status')['busy'])
-                    for operation, data in [('install', b'bad'), ('rollback', b'')]:
-                        with self.assertRaisesRegex(ValueError, 'w toku'):
-                            self.req(operation, data, expected='previous')
+                    # The server must reject before reading a payload. Send
+                    # only its header so the refusal is observable even if the
+                    # server closes before a real client sends the body.
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(8)
+                        client.connect(self.path)
+                        client.sendall(b'{"operation":"install","size":3,"expected":null}\n')
+                        with client.makefile('rb') as reply:
+                            refused = json.loads(reply.readline())
+                    self.assertRegex(refused['error'], 'w toku')
+                    self.assertNotIn('accepted', refused)
+                    with self.assertRaisesRegex(ValueError, 'w toku'):
+                        self.req('rollback', expected='previous')
                     self.assertEqual(self.updater.state()['current'], 'current')
                 finally:
                     finish.set()
